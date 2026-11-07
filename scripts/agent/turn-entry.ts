@@ -104,6 +104,7 @@ import {
 } from "./github-access.ts"
 import { collectFinalDocState, isValidDocName, postDocsReconcile, type CollectedDocState } from "./docs-final-state.ts"
 import { DEFAULT_HEARTBEAT_MS, RunReporter } from "./run-reporter.ts"
+import { ToolProgressTracker } from "./tool-progress.ts"
 import { askUserQuestionsInRun } from "./interactive-questions.ts"
 import { accumulateResultUsage, applySubagentOptions, createSubagentWiring, subagentPlanFromEnv, subagentToolsFor, type TurnResultUsage } from "./agent-subagents.ts"
 import { createHash, randomUUID } from "node:crypto"
@@ -154,6 +155,8 @@ const MAX_TURNS_MESSAGE =
   "I ran out of turns on this message before I could finish. Nothing was lost -- reply (even just 'continue') and I'll pick up where I left off."
 
 let reporter: RunReporter | undefined
+/** Tails the output of Bash calls that are still running, so the UI can show elapsed time and what they print. */
+let toolProgress: ToolProgressTracker | undefined
 // Usage from the last SDK result message of ANY subtype. A failed turn still cost money; reporting it
 // on the error path is what lets the host record spend for runs that did not succeed (ADR-0032).
 let failureUsage: Record<string, unknown> | undefined
@@ -667,6 +670,9 @@ async function main(): Promise<void> {
     )
     reporter.start()
     reporter.enqueue("status", { phase: "running" })
+    const progressReporter = reporter
+    toolProgress = new ToolProgressTracker({ emit: (progress) => progressReporter.enqueue("status", { phase: "running", progress }) })
+    toolProgress.prepare()
   }
 
   // ADR 0019: docs are file-shaped only when the host materialized them. Claim-scoped
@@ -848,7 +854,7 @@ async function main(): Promise<void> {
                   }),
                 ],
               },
-              ...(githubShell ? [{ matcher: BASH_MATCHER, hooks: [createBashPreToolUseHook(process.env)] }] : []),
+              ...(githubShell ? [{ matcher: BASH_MATCHER, hooks: [createBashPreToolUseHook(process.env, toolProgress ? { fileFor: (id) => toolProgress!.fileFor(id), onStart: (id) => toolProgress!.start(id) } : undefined)] }] : []),
             ]
           : []),
         { matcher: WEB_FETCH_TOOL_MATCHER, hooks: [createWebFetchPreToolUseHook(allowedFetchUrls)] },
@@ -941,6 +947,7 @@ async function main(): Promise<void> {
       for await (const message of sdkQuery) {
         emit("AGENT_EVENT", { type: message.type, message })
         reporter?.enqueue("agent", { type: message.type, message })
+        toolProgress?.observe(message)
         if (message.type === "assistant") state.sawAssistant = true
         if (subagent) {
           // Compact structured summaries only (never the child's trace); capped per run inside SubagentRun.

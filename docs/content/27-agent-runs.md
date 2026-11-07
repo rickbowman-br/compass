@@ -21,6 +21,11 @@ browser will hold a request open. Ask for something substantial.
 The conversation shows the agent's progress as it happens: the text it is writing
 and the Compass tools it is using, in order.
 
+A shell command that is still running shows how long it has been going and the last few lines it has
+printed, so a slow install or a hung server start no longer looks like a blind spinner. The elapsed time ticks in
+your browser; the output refreshes about every four seconds while it changes, and both disappear when the command
+finishes.
+
 Underneath the transcript you will see a note — *This runs on the server, you can
 close this tab and pick the reply up here later.* That note is the signal that the
 turn is detached. While it is showing:

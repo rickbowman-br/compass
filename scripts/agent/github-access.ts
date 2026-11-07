@@ -160,13 +160,16 @@ export function jailPath(env: Env): string {
  * `env -i` is load-bearing: sudo here does not reset the environment, so without it
  * the jail would inherit every variable of the tool process.
  */
-export function buildJailedCommand(userCommand: string, env: Env = process.env): string {
+export function buildJailedCommand(userCommand: string, env: Env = process.env, outputFile?: string): string {
   const passthrough = JAIL_PASSTHROUGH.flatMap((name) => {
     const value = env[name]
     return value && /^[\w./:@+-]+$/.test(value) ? [`${name}=${shellQuote(value)}`] : []
   })
   const encoded = Buffer.from(userCommand, "utf8").toString("base64")
-  const inner = `umask 002; cd ${REPOS_DIR} || exit 1; eval "$(printf %s ${encoded} | base64 -d)"`
+  // The output is also teed to a world-readable file so the agent process can show the user what a long command is printing
+  // (scripts/agent/tool-progress.ts). The redirect is set up before the command runs, so its exit status is untouched.
+  const tee = outputFile ? `umask 022; exec > >(tee -a ${shellQuote(outputFile)}) 2>&1; ` : ""
+  const inner = `${tee}umask 002; cd ${REPOS_DIR} || exit 1; eval "$(printf %s ${encoded} | base64 -d)"`
   return [
     "sudo -n -u",
     JAIL_USER,
@@ -196,19 +199,22 @@ function deny(reason: string): Record<string, unknown> {
 }
 
 /** PreToolUse hook for Bash: policy check, then rewrite into the jail. Fails closed. */
-export function createBashPreToolUseHook(env: Env = process.env) {
+export function createBashPreToolUseHook(env: Env = process.env, progress?: { fileFor: (toolUseId: string) => string; onStart: (toolUseId: string) => void }) {
   return async function bashPreToolUse(input: unknown): Promise<Record<string, unknown>> {
     try {
-      const event = (input ?? {}) as { tool_name?: unknown; tool_input?: unknown }
+      const event = (input ?? {}) as { tool_name?: unknown; tool_input?: unknown; tool_use_id?: unknown }
       if (event.tool_name !== "Bash") return deny("Blocked: malformed tool call")
       const toolInput = event.tool_input && typeof event.tool_input === "object" ? (event.tool_input as Record<string, unknown>) : {}
       const decision = checkBashCommand(toolInput.command)
       if (!decision.allowed) return deny(decision.reason)
+      const toolUseId = typeof event.tool_use_id === "string" && event.tool_use_id ? event.tool_use_id : undefined
+      const outputFile = progress && toolUseId ? progress.fileFor(toolUseId) : undefined
+      if (progress && toolUseId) progress.onStart(toolUseId)
       return {
         hookSpecificOutput: {
           hookEventName: "PreToolUse",
           permissionDecision: "allow",
-          updatedInput: { ...toolInput, command: buildJailedCommand(toolInput.command as string, env), dangerouslyDisableSandbox: false },
+          updatedInput: { ...toolInput, command: buildJailedCommand(toolInput.command as string, env, outputFile), dangerouslyDisableSandbox: false },
         },
       }
     } catch {
