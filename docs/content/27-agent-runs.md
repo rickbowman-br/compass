@@ -311,9 +311,14 @@ experimental, off-by-default reader for that case.
   two Compass servers never read the same run at once. If a server stops (a deploy, a scale-in), another adopts its runs once the
   lease lapses; a periodic adopter starts with the server when the flag is on.
 - **Migration:** needs `132_agent_run_channels` (one table, one async index) before the flag is turned on.
-- **What is not included:** the sandbox side. The run server and the agent-side publisher that speak this protocol are a separate piece;
-  with the flag on and a provider whose handle has no `runChannel()`, the flag has no effect. Callback environment and URLs given to
-  the sandbox are unchanged.
+- **The sandbox side:** two small pieces speak this protocol, both generic and not tied to any sandbox provider.
+  `scripts/sandbox/run-server.mjs` is the run server: it keeps a per-run append-only replay log, serves the WebSocket Compass dials
+  (`/run`, authenticated with the `x-sandbox-secret` header), fences ownership by epoch, sends its own heartbeats, and forwards
+  `cancel` to the agent process. `scripts/agent/socket-reporter.ts` is the agent-side publisher: the same surface as
+  `RunReporter`, but it writes events to the run server over a unix socket instead of calling Compass over HTTP.
+- **What is not included:** wiring. Nothing starts the run server inside a sandbox image, and no turn entry script uses the socket reporter
+  yet, so a provider still has to supply a `runChannel()` handle and run the server itself. With the flag on and a provider whose handle
+  has no `runChannel()`, the flag has no effect. Callback environment and URLs given to the sandbox are unchanged.
 
 ## Running agents in local containers (self-hosted)
 
