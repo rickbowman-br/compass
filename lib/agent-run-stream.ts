@@ -24,7 +24,12 @@ export type ToolStep = {
   detail?: string
   /** The tool result's text, trimmed; shown when the step is expanded. */
   result?: string
+  /** A step that is still running: when it started (server clock, ms) and the last lines it printed. Cleared once it settles. */
+  progress?: ToolProgress
 }
+
+/** `startedAt` is on THIS browser's clock: the worker's reported elapsed time subtracted from when the update arrived. */
+export type ToolProgress = { startedAt: number; tail: string }
 
 export type PlanItemStatus = "pending" | "in_progress" | "completed"
 
@@ -125,9 +130,43 @@ function settleStep(steps: ToolStep[], id: string, isError: boolean, result: str
   // replay, or a re-read of an already-settled step — returns the array
   // unchanged rather than a fresh one that only looks different.
   if (!steps.some((step) => step.id === id && step.status === "running")) return steps
-  return steps.map((step) =>
-    step.id === id ? { ...step, status: isError ? ("error" as const) : ("done" as const), ...(result ? { result } : {}) } : step,
-  )
+  return steps.map((step) => {
+    if (step.id !== id) return step
+    const rest = { ...step }
+    delete rest.progress
+    return { ...rest, status: isError ? ("error" as const) : ("done" as const), ...(result ? { result } : {}) }
+  })
+}
+
+/**
+ * Fold a worker `status` event's `progress` (the output tail of a Bash call that is still running) into the matching step.
+ * Anything that does not name a running step is ignored, so a late or replayed update can never reopen a settled one.
+ */
+export function applyToolProgress(progress: unknown, state: AgentTurnState, now: number = Date.now()): AgentTurnState {
+  const p = progress as { toolUseId?: unknown; elapsedMs?: unknown; tail?: unknown } | null | undefined
+  if (!p || typeof p.toolUseId !== "string" || typeof p.elapsedMs !== "number" || !Number.isFinite(p.elapsedMs) || p.elapsedMs < 0) return state
+  // The worker's wall clock is never compared with this browser's: only how long the call has run, counted from receipt.
+  const startedAt = now - p.elapsedMs
+  const tail = typeof p.tail === "string" ? p.tail.slice(0, 4000) : ""
+  let changed = false
+  const steps = state.steps.map((step) => {
+    if (step.id !== p.toolUseId || step.status !== "running") return step
+    const prev = step.progress
+    // An unchanged tail keeps the origin we already have, so the clock does not jump and nothing re-renders.
+    if (prev && prev.tail === tail) return step
+    changed = true
+    return { ...step, progress: { startedAt: prev?.startedAt ?? startedAt, tail } }
+  })
+  return changed ? { ...state, steps } : state
+}
+
+/** "45s", "2m 05s", "1h 03m": how long a step has been running. */
+export function formatElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000))
+  if (total < 60) return `${total}s`
+  const m = Math.floor(total / 60)
+  if (m < 60) return `${m}m ${String(total % 60).padStart(2, "0")}s`
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`
 }
 
 const REPORT_STATUSES: readonly string[] = ["running", "done", "failed", "stopped"]

@@ -23,6 +23,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { parseSseFrames } from "@/lib/sse-frames"
 import {
   applyAgentSdkEvent,
+  applyToolProgress,
   emptyAgentTurnState,
   runFailureText,
   settleActivity,
@@ -197,7 +198,10 @@ export function useAgentTurn({ workspaceId, onConversationCreated, onSettled, on
       if (event.seq > afterSeq) afterSeq = event.seq
       const payload = (event.payload ?? {}) as Record<string, unknown>
       if (event.type === "agent") apply(applyAgentSdkEvent(event.payload, turn))
-      else if (event.type === "status") setPhase(payload.phase === "running" ? "running" : "booting")
+      else if (event.type === "status") {
+        setPhase(payload.phase === "running" ? "running" : "booting")
+        if (payload.progress) apply(applyToolProgress(payload.progress, turn))
+      }
       else if (event.type === "result") { if (typeof payload.text === "string") resultText = payload.text }
       else if (event.type === "error") reportedFailure = typeof payload.message === "string" ? payload.message : "The agent hit an error."
     }

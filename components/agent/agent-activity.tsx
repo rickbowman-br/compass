@@ -4,9 +4,9 @@
 // the subagents it delegated to (Task), and its tool calls. All of it is derived
 // client-side by lib/agent-run-stream.ts; this file only draws it.
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { AlertCircle, Check, ChevronRight, Circle, ListChecks, Loader2, Users } from "lucide-react"
-import type { PlanItem, StepStatus, Subagent, ToolStep } from "@/lib/agent-run-stream"
+import { formatElapsed, type PlanItem, type StepStatus, type Subagent, type ToolStep } from "@/lib/agent-run-stream"
 import { approvalRequestIds } from "@/lib/tool-approval/chat-detect"
 import { trackedDecisionRequestIds } from "@/lib/tracked-decision-chat-detect"
 import { ToolApprovalCard } from "@/components/tool-approval/approval-card"
@@ -24,6 +24,16 @@ function StatusIcon({ status }: { status: StepStatus }) {
   return <Check className="size-3 shrink-0 text-status-success" aria-label="Done" />
 }
 
+/** Ticks once a second while a step runs, so a quiet command still shows time passing. */
+function Elapsed({ startedAt }: { startedAt: number }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [])
+  return <span className="shrink-0 tabular-nums text-text-subtle/70">{formatElapsed(now - startedAt)}</span>
+}
+
 function StepRow({ step }: { step: ToolStep }) {
   const [open, setOpen] = useState(false)
   const expandable = Boolean(step.detail || step.result)
@@ -32,6 +42,7 @@ function StepRow({ step }: { step: ToolStep }) {
       <StatusIcon status={step.status} />
       <span className="truncate">{step.label}</span>
       {step.detail && <span className="hidden min-w-0 truncate text-text-subtle/70 sm:inline">{step.detail}</span>}
+      {step.status === "running" && step.progress && <Elapsed startedAt={step.progress.startedAt} />}
       {expandable && <ChevronRight className={`ml-auto size-3 shrink-0 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true" />}
     </>
   )
@@ -48,6 +59,12 @@ function StepRow({ step }: { step: ToolStep }) {
         </button>
       ) : (
         <div className="flex items-center gap-1.5">{body}</div>
+      )}
+      {step.status === "running" && step.progress?.tail && (
+        // flex-col-reverse pins the newest (last) lines to the bottom edge, so a crop hides the oldest ones. Hidden from screen readers: it redraws every few seconds.
+        <div className="mt-1 ml-4 flex max-h-24 flex-col-reverse overflow-hidden rounded-md bg-surface-inset p-2" aria-hidden="true">
+          <pre className="font-mono text-[11px] leading-snug break-words whitespace-pre-wrap text-text-secondary">{step.progress.tail}</pre>
+        </div>
       )}
       {open && (
         <div className="mt-1 ml-4 space-y-1 rounded-md bg-surface-inset p-2 font-mono text-[11px] leading-snug break-words whitespace-pre-wrap">

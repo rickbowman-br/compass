@@ -33,7 +33,9 @@ describe("agent entry capability-pack policy", () => {
     expect(source).toContain('...(githubShell ? ["Bash"] : []),')
     // Every Bash call goes through the policy + jail-rewrite hook, and the CLI gets the
     // GitHub token only on a shell turn.
-    expect(source).toContain("...(githubShell ? [{ matcher: BASH_MATCHER, hooks: [createBashPreToolUseHook(process.env)] }] : []),")
+    // (The optional second argument only hands the hook a progress tracker so a running command can show its output;
+    // the policy check and the jail rewrite are unchanged.)
+    expect(source).toContain("...(githubShell ? [{ matcher: BASH_MATCHER, hooks: [createBashPreToolUseHook(process.env, toolProgress ?")
     expect(source).toContain("env: scrubbedAgentEnv(process.env, { github: githubShell, npm: githubShell && process.env.AGENT_SANDBOX_CLASS === \"DEVELOPER\" }),")
   })
 
