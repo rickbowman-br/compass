@@ -919,7 +919,7 @@ export async function POST(request: NextRequest) {
       const githubEnv = { ...(await mintAgentGithubEnv(githubConfig.repos, githubConfig.access)), ...(runAgent ? gitAuthorEnv(await readAgentGitAuthor(prisma, runAgent.id)) : {}) }
       // Bash + GitHub only when the docs tree will be materialized (same condition as docMaterial below). Every sandbox, shell or not, is created with a deny-by-default
       // egress allowlist, so there is never a moment where the agent can run with open egress.
-      const githubShell = githubShellEnabled({ githubEnv, harness, docs: !scope && harness === "claude" })
+      const githubShell = githubShellEnabled({ githubEnv, harness, docs: !scope && harness === "claude", developer: developer.enabled })
       const networkPolicy = turnEgressPolicy({ mcpBaseUrl, model: resolved?.ok ? resolved : undefined, githubShell, developer: developer.enabled, opencode: harness === "opencode" || harness === "opencode-acp" })
       // Interactive chat turns of the claude harness share one sandbox per conversation (kill switch AGENT_SANDBOX_REUSE=0).
       // Everything else keeps its own sandbox named for the run. DEVELOPER-class agents reuse too (their clones and
@@ -1106,7 +1106,7 @@ export async function POST(request: NextRequest) {
         const preparedPacks = await step(() => prepareCapabilityPacksForTurn(activePacks, { get: (pathname) => getCapabilityPackArtifactStorage().get(pathname) }))
         packProvenance = preparedPacks.provenanceJson
         sse("status", { phase: "booting", conversationId: conversationIdResolved })
-        const githubShell = githubShellEnabled({ githubEnv, harness, docs: !scope && harness === "claude" })
+        const githubShell = githubShellEnabled({ githubEnv, harness, docs: !scope && harness === "claude", developer: developer.enabled })
         sandbox = await analysisStep(() => bootSandboxFromSnapshot(snapshotId, { networkPolicy: turnEgressPolicy({ mcpBaseUrl, model: resolved?.ok ? resolved : undefined, githubShell, developer: developer.enabled, opencode: harness === "opencode" || harness === "opencode-acp" }) }), deadline, abort, async late => { await analysisStep(() => late.stop(), Date.now() + 5_000, new AbortController()) })
 
         // ADR 0019 §2.4: read the doc tree's current state BEFORE writing

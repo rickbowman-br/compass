@@ -177,6 +177,7 @@ export async function launchQueuedAgentRun(ctx: LaunchContext): Promise<{ starte
       githubEnv: ctx.githubEnv ?? undefined,
       harness: ctx.harness,
       docs: materializeDocs,
+      developer: Boolean(ctx.developer?.enabled),
     })
     // Always a policy, shell or not: queued runs (assignments, mentions, continuations) must not boot with the platform default of open egress.
     const networkPolicy = turnEgressPolicy({

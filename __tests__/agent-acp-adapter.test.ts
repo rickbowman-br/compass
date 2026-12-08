@@ -10,6 +10,7 @@ import {
   evaluateAcpPermission,
   executeAcpPromptWithFallback,
   extractAcpUsage,
+  extractExecuteCommand,
   isAcpSessionNotFoundError,
   normalizeAcpToolName,
   packAcpSession,
@@ -207,6 +208,62 @@ describe("evaluateAcpPermission", () => {
     ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } })
   })
 
+  describe("DEVELOPER execute with a command string (bash-guard)", () => {
+    const policy = { sandboxClass: "DEVELOPER" as const, allowedMcpServers: ["compass"], githubShell: true }
+    const allow = { outcome: { outcome: "selected", optionId: "allow" } }
+    const deny = { outcome: { outcome: "selected", optionId: "deny" } }
+    const run = (rawInput: Record<string, unknown> | undefined) => evaluateAcpPermission({ toolCall: { name: "run_command", kind: "execute", rawInput }, options }, policy)
+
+    it("allows normal commands, feature-branch pushes and gh pr create", () => {
+      for (const command of ["ls -la", "pnpm test", "git status", "git push -u origin feat/x", "git push origin HEAD:refs/heads/agent/topic", "gh pr create --title t --body b", "git clone --depth 1 https://github.com/a/b.git"]) {
+        expect(run({ command }), command).toEqual(allow)
+      }
+    })
+
+    it("denies pushes to protected branches, force pushes, branch deletes, config tampering and merges", () => {
+      for (const command of [
+        "git push origin main",
+        "git push origin master",
+        "git push --force origin feat/x",
+        "git push -f origin feat/x",
+        "git push origin --delete feat/x",
+        "git push origin :feat/x",
+        "git config core.hooksPath /tmp/hooks",
+        "git config --global credential.helper store",
+        "gh pr merge 12",
+        "echo hi && git push origin main",
+      ]) {
+        expect(run({ command }), command).toEqual(deny)
+      }
+    })
+
+    it("reads the command from the other rawInput spellings, including an argv array", () => {
+      expect(run({ CommandLine: "git push origin main" })).toEqual(deny)
+      expect(run({ cmd: "gh pr merge 3" })).toEqual(deny)
+      expect(run({ command: ["git", "push", "--force"] })).toEqual(deny)
+      expect(run({ command: ["git", "status"] })).toEqual(allow)
+      expect(extractExecuteCommand({ command: "  " })).toBeUndefined()
+    })
+
+    it("does not inspect commands unless githubShell is set (behavior as before)", () => {
+      const command = 'bash -c "git push --force"'
+      for (const p of [{ sandboxClass: "DEVELOPER" as const, allowedMcpServers: ["compass"] }, { sandboxClass: "DEVELOPER" as const, allowedMcpServers: ["compass"], githubShell: false }]) {
+        expect(evaluateAcpPermission({ toolCall: { name: "run_command", kind: "execute", rawInput: { command } }, options }, p)).toEqual(allow)
+      }
+      expect(run({ command })).toEqual(deny)
+    })
+
+    it("keeps today's allow behavior when no command string is present, and never inspects non-execute kinds or STANDARD", () => {
+      expect(run(undefined)).toEqual(allow)
+      expect(run({})).toEqual(allow)
+      expect(run({ other: "git push origin main" })).toEqual(allow)
+      expect(evaluateAcpPermission({ toolCall: { name: "write_file", kind: "edit", rawInput: { command: "git push origin main" } }, options }, policy)).toEqual(allow)
+      expect(
+        evaluateAcpPermission({ toolCall: { name: "run_command", kind: "execute", rawInput: { command: "git status" } }, options }, { sandboxClass: "STANDARD", allowedMcpServers: ["compass"] }),
+      ).toEqual(deny)
+    })
+  })
+
   it("allows only explicit native web search tools in STANDARD sandbox when allowNativeWebSearch is true, and still denies local search/fs/shell/fetch", () => {
     const policy = {
       sandboxClass: "STANDARD" as const,
@@ -392,6 +449,34 @@ describe("ACP MCP servers, process env, and session envelope", () => {
     const ocGwEnv = acpProcessEnv({ profile: "opencode-acp", baseEnv, stateDir: "/vercel/sandbox/.acp-state", gatewayApiKey: "vck_test" })
     expect(ocGwEnv.AI_GATEWAY_API_KEY).toBe("vck_test")
     expect(ocGwEnv.OPENCODE_CONFIG_CONTENT).toContain("AI_GATEWAY_API_KEY")
+  })
+
+  it("forwards only the GitHub allowlist when a github input is given, and still scrubs Compass internals", () => {
+    const baseEnv = { PATH: "/usr/bin", MCP_TOKEN: "secret_mcp", AGENT_RUN_TOKEN: "secret_run", ANTHROPIC_API_KEY: "sk-ant", GH_TOKEN: "from_base", NPM_TOKEN: "base_npm", AGENT_GITHUB_REPOS: "a/b" }
+    for (const profile of ["antigravity", "opencode-acp"] as const) {
+      const env = acpProcessEnv({ profile, baseEnv, stateDir: "/s", github: { ghToken: "ghs_x", npmToken: "npm_x" } })
+      expect(env).toMatchObject({
+        GH_TOKEN: "ghs_x",
+        GITHUB_TOKEN: "ghs_x",
+        GIT_CONFIG_SYSTEM: "/etc/agent-git/gitconfig",
+        GIT_TERMINAL_PROMPT: "0",
+        GH_PROMPT_DISABLED: "1",
+        GH_NO_UPDATE_NOTIFIER: "1",
+        PLAYWRIGHT_BROWSERS_PATH: "/opt/ms-playwright",
+        NPM_TOKEN: "npm_x",
+        HOME: "/s",
+      })
+      for (const key of ["MCP_TOKEN", "AGENT_RUN_TOKEN", "ANTHROPIC_API_KEY", "AGENT_GITHUB_REPOS"]) expect(env).not.toHaveProperty(key)
+      expect(acpProcessEnv({ profile, baseEnv, stateDir: "/s", github: { ghToken: "ghs_x" } })).not.toHaveProperty("NPM_TOKEN")
+    }
+  })
+
+  it("without a github input the env never carries GitHub or npm tokens, even if the base env has them", () => {
+    const baseEnv = { PATH: "/usr/bin", GH_TOKEN: "t", GITHUB_TOKEN: "t", NPM_TOKEN: "n", GIT_CONFIG_SYSTEM: "/x" }
+    for (const profile of ["antigravity", "opencode-acp"] as const) {
+      const env = acpProcessEnv({ profile, baseEnv, stateDir: "/s" })
+      for (const key of ["GH_TOKEN", "GITHUB_TOKEN", "NPM_TOKEN", "GIT_CONFIG_SYSTEM", "GIT_TERMINAL_PROMPT", "PLAYWRIGHT_BROWSERS_PATH"]) expect(env).not.toHaveProperty(key)
+    }
   })
 
   it("packs and unpacks ACP session envelopes with harness and sandboxClass matching", () => {

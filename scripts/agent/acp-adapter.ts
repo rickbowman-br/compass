@@ -9,6 +9,7 @@
 // `__tests__/agent-entry-scripts.test.ts`).
 
 import { gunzipSync, gzipSync } from "node:zlib"
+import { checkBashCommand } from "./bash-guard.ts"
 
 /** Pinned: must match ACP_SDK_PINNED_VERSION in lib/agent-acp-profiles.ts (tested). */
 export const ACP_SDK_VERSION = "2.12.1"
@@ -255,6 +256,27 @@ function isNativeWebSearchTool(rawName: string): boolean {
   return NATIVE_WEB_SEARCH_TOOLS.has(rawName.toLowerCase())
 }
 
+/** Root-owned git config written by acp-turn-entry.ts (mirrors JAIL_GITCONFIG in github-access.ts; a test keeps them equal). */
+const ACP_GIT_CONFIG_SYSTEM = "/etc/agent-git/gitconfig"
+const ACP_SHARED_BROWSERS_PATH = "/opt/ms-playwright"
+
+const COMMAND_INPUT_KEYS = ["command", "cmd", "commandLine", "CommandLine", "script"]
+
+/**
+ * The shell command an `execute` tool call is about to run, when the harness put one in `rawInput`. Different ACP agents spell the
+ * field differently and some send an argv array; returns undefined when no command string can be found (the caller then keeps its
+ * existing behavior rather than guessing).
+ */
+export function extractExecuteCommand(rawInput: Record<string, unknown> | undefined): string | undefined {
+  if (!rawInput || typeof rawInput !== "object") return undefined
+  for (const key of COMMAND_INPUT_KEYS) {
+    const value = rawInput[key]
+    if (typeof value === "string" && value.trim()) return value
+    if (Array.isArray(value) && value.length > 0 && value.every((part) => typeof part === "string")) return (value as string[]).join(" ")
+  }
+  return undefined
+}
+
 /**
  * Enforces Compass's STANDARD vs DEVELOPER sandbox boundaries directly in the ACP
  * `session/request_permission` handler (so `--dangerously-skip-permissions` is never needed).
@@ -265,7 +287,10 @@ function isNativeWebSearchTool(rawName: string): boolean {
  *   explicit native web search tools (`search_web` / `web_search`) when `allowNativeWebSearch`
  *   is true. Denies local shell, filesystem (including local `kind: "search"` tools like
  *   `grep`/`glob`/`find_by_name`), and unknown tools.
- * - DEVELOPER: allows all `allowedMcpServers` tools plus workspace/terminal tool kinds.
+ * - DEVELOPER: allows all `allowedMcpServers` tools plus workspace/terminal tool kinds. `execute` calls that carry a command string
+ *   are, when `githubShell` is set (GitHub push configured), first checked with bash-guard (no push to protected branches, no force push, no branch delete, no git config tampering, no
+ *   `gh pr merge`); a violation is denied. This is defense in depth: ACP CLIs run commands under their own uid (no agentbash jail), so
+ *   GitHub branch protection is the enforcing control.
  */
 export function evaluateAcpPermission(
   request: AcpPermissionRequestLike,
@@ -274,6 +299,8 @@ export function evaluateAcpPermission(
     allowedMcpServers: readonly string[]
     allowBridgeTool?: boolean
     allowNativeWebSearch?: boolean
+    /** GitHub push is set up for this run (git config written). Only then are DEVELOPER `execute` commands checked with bash-guard. */
+    githubShell?: boolean
   },
 ): AcpPermissionOutcome {
   const rawName = extractRawToolName(request.toolCall?.name, request.toolCall?.title)
@@ -290,6 +317,10 @@ export function evaluateAcpPermission(
   if (policy.sandboxClass === "DEVELOPER") {
     const kind = request.toolCall?.kind?.toLowerCase() ?? "other"
     if (DEVELOPER_ALLOWED_KINDS.has(kind)) {
+      if (kind === "execute" && policy.githubShell === true) {
+        const command = extractExecuteCommand(request.toolCall?.rawInput)
+        if (command !== undefined && !checkBashCommand(command).allowed) return selectPermissionOption(request.options, false)
+      }
       return selectPermissionOption(request.options, true)
     }
   }
@@ -536,11 +567,26 @@ export function acpProcessEnv(opts: {
   baseEnv: Record<string, string | undefined>
   stateDir: string
   gatewayApiKey?: string
+  /**
+   * DEVELOPER-class GitHub push (set only after acp-turn-entry.ts wrote the git config). Forwards exactly the GitHub token pair, the
+   * git/gh non-interactive switches, the shared Chromium path and the optional npm token; nothing else from baseEnv.
+   */
+  github?: { ghToken: string; npmToken?: string }
 }): Record<string, string> {
   const env: Record<string, string> = {}
   for (const key of FORWARDED_BASE_VARS) {
     const value = opts.baseEnv[key]
     if (value) env[key] = value
+  }
+  if (opts.github) {
+    env.GH_TOKEN = opts.github.ghToken
+    env.GITHUB_TOKEN = opts.github.ghToken
+    env.GIT_CONFIG_SYSTEM = ACP_GIT_CONFIG_SYSTEM
+    env.GIT_TERMINAL_PROMPT = "0"
+    env.GH_PROMPT_DISABLED = "1"
+    env.GH_NO_UPDATE_NOTIFIER = "1"
+    env.PLAYWRIGHT_BROWSERS_PATH = ACP_SHARED_BROWSERS_PATH
+    if (opts.github.npmToken) env.NPM_TOKEN = opts.github.npmToken
   }
   if (opts.profile === "antigravity") {
     return {

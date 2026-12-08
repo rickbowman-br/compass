@@ -17,6 +17,7 @@ import {
   JAIL_GITCONFIG,
   JAIL_USER,
   prePushHook,
+  prepareAcpGitConfig,
   prepareBashJail,
   REPOS_DIR,
   SHARED_BROWSERS_PATH,
@@ -157,6 +158,25 @@ describe("createBashPreToolUseHook", () => {
     for (const event of [undefined, null, {}, { tool_name: "Read", tool_input: { command: "ls" } }, { tool_name: "Bash" }, { tool_name: "Bash", tool_input: { command: 3 } }]) {
       expect(decision(await hook(event)).permissionDecision).toBe("deny")
     }
+  })
+})
+
+describe("prepareAcpGitConfig (ACP DEVELOPER, no jail user)", () => {
+  it("creates the workdir and installs the root-owned git policy via sudo tee, with no user creation", () => {
+    const calls: { command: string; args: string[]; input?: string }[] = []
+    prepareAcpGitConfig({ run: (command, args, input) => (calls.push({ command, args, input }), "") })
+    const flat = calls.map((c) => [c.command, ...c.args].join(" "))
+    expect(flat).toContain(`mkdir -p ${REPOS_DIR}`)
+    expect(flat).toContain(`sudo -n tee ${JAIL_GITCONFIG}`)
+    expect(flat).toContain("sudo -n tee /etc/agent-git/hooks/pre-push")
+    expect(flat).toContain("sudo -n chmod 755 /etc/agent-git/hooks/pre-push")
+    expect(flat.some((c) => /useradd|usermod|remount/.test(c))).toBe(false)
+    expect(calls.find((c) => c.args.includes(JAIL_GITCONFIG))?.input).toBe(systemGitConfig())
+    expect(calls.find((c) => c.args.includes("/etc/agent-git/hooks/pre-push") && c.args.includes("tee"))?.input).toBe(prePushHook())
+  })
+
+  it("throws when a step fails so the entry can continue without GitHub", () => {
+    expect(() => prepareAcpGitConfig({ run: () => { throw new Error("sudo: a password is required") } })).toThrow()
   })
 })
 

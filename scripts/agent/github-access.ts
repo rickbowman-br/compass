@@ -1,7 +1,7 @@
 // Agent shell + GitHub access (ADR: agent shell + GitHub access, which reverses the
 // Bash exclusion of ADR 0019 §2.2/2.3 for workspaces that opt in). Imported by
-// turn-entry.ts as "./github-access.ts"; the host route writes it into the sandbox
-// next to entry.ts. Node only ERASES types from this file at load, so keep it free
+// turn-entry.ts and acp-turn-entry.ts as "./github-access.ts"; the host route writes it
+// into the sandbox next to entry.ts. Node only ERASES types from this file at load, so keep it free
 // of enums, namespaces and parameter properties.
 //
 // Threat model in one paragraph. Bash is the first tool that could read this
@@ -278,6 +278,22 @@ export function prepareBashJail(opts: { docsRoot: string; run?: JailRunner; note
   // Prove the whole path (sudo -> jail user -> writable workdir) before promising a shell.
   const probe = run("sudo", ["-n", "-u", JAIL_USER, "env", "-i", "bash", "--noprofile", "--norc", "-c", `cd ${REPOS_DIR} && test -w . && echo ok`]).trim()
   if (probe !== "ok") throw new Error("the jail user cannot write the repo workdir")
+}
+
+/**
+ * ACP (antigravity, opencode-acp) DEVELOPER runs: the same root-owned git config and pre-push hook as the Claude jail, WITHOUT the jail user.
+ * The ACP CLI runs its commands under its own uid (it must keep that uid's HOME with the subscription token), so there is no uid boundary
+ * here; the push policy is defense in depth and GitHub branch protection is the enforcing control. Throws if a required step fails; the
+ * caller then runs the turn without GitHub. `run` is injectable for tests.
+ */
+export function prepareAcpGitConfig(opts: { run?: JailRunner; author?: { name: string; email: string } } = {}): void {
+  const run = opts.run ?? defaultRunner
+  run("mkdir", ["-p", REPOS_DIR])
+  run("sudo", ["-n", "mkdir", "-p", JAIL_HOOKS_DIR])
+  run("sudo", ["-n", "tee", JAIL_GITCONFIG], systemGitConfig(opts.author))
+  run("sudo", ["-n", "tee", `${JAIL_HOOKS_DIR}/pre-push`], prePushHook())
+  run("sudo", ["-n", "chmod", "755", `${JAIL_HOOKS_DIR}/pre-push`])
+  run("sudo", ["-n", "chmod", "644", JAIL_GITCONFIG])
 }
 
 /** Appended to the system prompt when the shell could not be set up after the host promised one. */

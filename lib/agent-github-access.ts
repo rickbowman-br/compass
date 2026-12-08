@@ -10,6 +10,7 @@
 import type { NetworkPolicy } from "@/lib/sandbox-provider"
 import { livePreviewConfig } from "@/lib/live-preview-config"
 import type { AgentHarness } from "@/lib/agent-harness"
+import { isAcpHarness } from "@/lib/agent-acp-profiles"
 import { isAgentGithubAccess, type AgentGithubAccess } from "@/lib/agent-github-access-level"
 import type { ResolvedAgentModel } from "@/lib/agent-model"
 import { DEFAULT_BEDROCK_REGION } from "@/lib/agent-model"
@@ -51,14 +52,21 @@ export function githubRepoList(githubEnv: Record<string, string> | undefined): s
 }
 
 /**
- * Bash + GitHub is on only when ALL hold: the Claude harness (the opencode harness has
- * its own tool surface and is untouched), the docs tree is materialized (the docs guard
- * hooks anchor the rest of the file policy; claim-scoped handoff runs have none), a token
- * was minted, and the workspace approved at least one repo.
+ * Bash + GitHub is on only when ALL hold, and which of them apply depends on the harness:
+ * - Claude: the docs tree is materialized (the docs guard hooks anchor the rest of the file policy; claim-scoped handoff runs have none),
+ *   a token was minted, and the workspace approved at least one repo.
+ * - ACP (antigravity, opencode-acp): the DEVELOPER sandbox class, a token and at least one approved repo. ACP runs never materialize docs,
+ *   so `docs` is not consulted. STANDARD ACP stays off.
+ * - The legacy opencode harness has its own tool surface and is always off.
  */
-export function githubShellEnabled(opts: { githubEnv?: Record<string, string>; harness?: AgentHarness; docs: boolean }): boolean {
-  if ((opts.harness ?? "claude") !== "claude") return false
-  if (!opts.docs) return false
+export function githubShellEnabled(opts: { githubEnv?: Record<string, string>; harness?: AgentHarness; docs: boolean; developer?: boolean }): boolean {
+  const harness = opts.harness ?? "claude"
+  if (isAcpHarness(harness)) {
+    if (!opts.developer) return false
+  } else {
+    if (harness !== "claude") return false
+    if (!opts.docs) return false
+  }
   if (!opts.githubEnv?.GH_TOKEN?.trim()) return false
   return githubRepoList(opts.githubEnv).length > 0
 }
@@ -85,16 +93,23 @@ export function shellCapabilitySentence(workspaceId: string, webSentence: string
   )
 }
 
-/** What the model is told about GitHub when it has a shell. */
-export function githubShellPrompt(repos: string[], developer = false, access: AgentGithubAccess = "write"): string {
+/**
+ * What the model is told about GitHub when it has a shell. `acp` adapts the wording to the ACP harnesses: their own native tools run
+ * the commands (not a Bash tool in a restricted user), and there is no docs directory.
+ */
+export function githubShellPrompt(repos: string[], developer = false, access: AgentGithubAccess = "write", acp = false): string {
   const list = repos.map((r) => `\`${r}\``).join(", ")
   return (
     `## GitHub and the shell\n\n` +
-    `You have a Bash tool. It runs as a restricted user in an isolated sandbox whose network reaches only GitHub (github.com, api.github.com, ` +
+    (acp ? `You can run shell commands with your terminal tools. They run in an isolated sandbox whose network reaches only GitHub (github.com, api.github.com, ` : `You have a Bash tool. It runs as a restricted user in an isolated sandbox whose network reaches only GitHub (github.com, api.github.com, `) +
     `codeload.github.com), ${developer ? "the npm registry (registry.npmjs.org), " : ""}Compass and the model provider. Approved repositories (these only): ${list}. You have no access to any other repository.\n\n` +
-    `- Each Bash call starts in \`${AGENT_REPOS_DIR}\`, your repo workdir; \`cd\` does not persist between calls, so use \`cd <repo> && ...\` or absolute paths. ` +
+    (acp
+      ? `- Your working directory is \`${AGENT_REPOS_DIR}\`, the repo workdir. `
+      : `- Each Bash call starts in \`${AGENT_REPOS_DIR}\`, your repo workdir; \`cd\` does not persist between calls, so use \`cd <repo> && ...\` or absolute paths. `) +
     `Clone shallow: \`git clone --depth 1 https://github.com/<owner>/<name>.git\`. Git and gh are already authenticated; never print, echo, log or write credentials, and do not run env or printenv.\n` +
-    `- You may Read and Glob files in cloned repos with the native tools (absolute paths under ${AGENT_REPOS_DIR}); change repo files with Bash. Write and Edit still work only inside the docs directory.\n` +
+    (acp
+      ? `- You may read and edit files in cloned repos under ${AGENT_REPOS_DIR} with your normal file tools.\n`
+      : `- You may Read and Glob files in cloned repos with the native tools (absolute paths under ${AGENT_REPOS_DIR}); change repo files with Bash. Write and Edit still work only inside the docs directory.\n`) +
     (access === "code-read"
       ? `- Access is READ-ONLY and covers code only. You can clone and read repositories, but pushing fails and pull requests and issues are not available to you (gh pr / gh issue will fail). Do not try; if the user wants a change, describe it or write the patch in your reply.\n`
       : access === "read"

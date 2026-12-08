@@ -35,6 +35,70 @@ describe("githubShellEnabled", () => {
   })
 })
 
+describe("githubShellEnabled for ACP harnesses", () => {
+  it("is on only for ACP DEVELOPER with a token and an approved repo, and never needs docs", () => {
+    for (const harness of ["antigravity", "opencode-acp"] as const) {
+      expect(githubShellEnabled({ githubEnv, harness, docs: false, developer: true })).toBe(true)
+      expect(githubShellEnabled({ githubEnv, harness, docs: false, developer: false })).toBe(false)
+      expect(githubShellEnabled({ githubEnv, harness, docs: false })).toBe(false)
+      expect(githubShellEnabled({ githubEnv: {}, harness, docs: false, developer: true })).toBe(false)
+      expect(githubShellEnabled({ githubEnv: { ...githubEnv, AGENT_GITHUB_REPOS: "" }, harness, docs: false, developer: true })).toBe(false)
+      expect(githubShellEnabled({ githubEnv: { ...githubEnv, GH_TOKEN: " " }, harness, docs: false, developer: true })).toBe(false)
+    }
+  })
+
+  it("leaves legacy opencode off and Claude unchanged (docs still required, developer irrelevant)", () => {
+    expect(githubShellEnabled({ githubEnv, harness: "opencode", docs: true, developer: true })).toBe(false)
+    expect(githubShellEnabled({ githubEnv, harness: "claude", docs: false, developer: true })).toBe(false)
+    expect(githubShellEnabled({ githubEnv, harness: "claude", docs: true, developer: false })).toBe(true)
+  })
+})
+
+describe("buildAgentEnv for ACP DEVELOPER with GitHub", () => {
+  const acp = (harness: "antigravity" | "opencode-acp", developer: boolean, extra = {}) =>
+    buildAgentEnv({ ...base, harness, githubEnv, developer: { enabled: developer, npmToken: "npm_tok" }, ...extra })
+
+  it("forwards the GitHub env, npm token and a GitHub-aware prompt without any docs claims", () => {
+    for (const harness of ["antigravity", "opencode-acp"] as const) {
+      const env = acp(harness, true)
+      expect(env).toMatchObject({ GH_TOKEN: "ghs_tok", GITHUB_TOKEN: "ghs_tok", AGENT_GITHUB_REPOS: "rbcodelabs/compass,rbcodelabs/docs", AGENT_GITHUB_SHELL: "1", NPM_TOKEN: "npm_tok", AGENT_SANDBOX_CLASS: "DEVELOPER" })
+      expect(env).not.toHaveProperty("AGENT_MAX_TURNS")
+      const prompt = env.AGENT_SYSTEM_PROMPT
+      expect(prompt).not.toContain("Unavailable capabilities include local files, shell, GitHub")
+      expect(prompt).toContain("GitHub and the shell")
+      expect(prompt).toContain("`rbcodelabs/compass`, `rbcodelabs/docs`")
+      expect(prompt).toContain("/vercel/sandbox/repos")
+      expect(prompt).toContain("gh pr create")
+      expect(prompt).not.toContain("You have a Bash tool")
+      expect(prompt).not.toContain("docs directory")
+      expect(prompt).not.toContain("ghs_tok")
+    }
+  })
+
+  it("STANDARD ACP is unchanged: no GitHub env, still told GitHub is unavailable", () => {
+    const env = acp("antigravity", false)
+    for (const key of ["GH_TOKEN", "GITHUB_TOKEN", "AGENT_GITHUB_REPOS", "AGENT_GITHUB_SHELL", "NPM_TOKEN"]) expect(env).not.toHaveProperty(key)
+    expect(env.AGENT_SANDBOX_CLASS).toBe("STANDARD")
+    expect(env.AGENT_SYSTEM_PROMPT).toContain("Unavailable capabilities include local files, shell, GitHub")
+    expect(env.AGENT_SYSTEM_PROMPT).not.toContain("GitHub and the shell")
+  })
+
+  it("ACP DEVELOPER without an approved repo or token gets no GitHub and the old prompt", () => {
+    const env = buildAgentEnv({ ...base, harness: "antigravity", githubEnv: {}, developer: { enabled: true } })
+    expect(env).not.toHaveProperty("GH_TOKEN")
+    expect(env).not.toHaveProperty("AGENT_GITHUB_SHELL")
+    expect(env.AGENT_SYSTEM_PROMPT).toContain("Unavailable capabilities include local files, shell, GitHub")
+  })
+
+  it("ACP DEVELOPER egress reaches GitHub and the package hosts; STANDARD does not", () => {
+    const dev = turnEgressPolicy({ mcpBaseUrl: "https://compass.test", githubShell: githubShellEnabled({ githubEnv, harness: "antigravity", docs: false, developer: true }), developer: true, opencode: false })
+    expect((dev as { allow: string[] }).allow).toEqual(expect.arrayContaining(["github.com", "api.github.com", "registry.npmjs.org", "npm.pkg.github.com"]))
+    const std = turnEgressPolicy({ mcpBaseUrl: "https://compass.test", githubShell: githubShellEnabled({ githubEnv, harness: "antigravity", docs: false, developer: false }), developer: false })
+    expect((std as { allow: string[] }).allow).not.toContain("github.com")
+    expect((std as { allow: string[] }).allow).not.toContain("registry.npmjs.org")
+  })
+})
+
 describe("buildAgentEnv with the GitHub shell", () => {
   const withShell = buildAgentEnv({ ...base, harness: "claude", model: anthropic, docs: true, githubEnv })
 

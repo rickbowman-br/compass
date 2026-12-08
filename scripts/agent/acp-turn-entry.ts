@@ -8,6 +8,7 @@
 // Env (passed at runCommand time, never baked into a snapshot):
 //   AGENT_ACP_PROFILE        "antigravity" | "opencode-acp" (required)
 //   AGENT_ACP_STATE_DIR      isolated state root inside sandbox (e.g. /vercel/sandbox/.acp-home)
+//   AGENT_GITHUB_SHELL / GH_TOKEN / AGENT_GITHUB_REPOS / NPM_TOKEN   optional (DEVELOPER only): git + GitHub push setup, see setupGithub()
 //   AGENT_SANDBOX_CLASS      "STANDARD" | "DEVELOPER" (default STANDARD)
 //   AGENT_MODEL              optional model id to select via session/set_model or configOptions
 //   AI_GATEWAY_API_KEY       optional (opencode-acp fallback when no subscription auth.json)
@@ -45,6 +46,7 @@ import {
   type AcpSessionUpdateLike,
   type AcpUsageLike,
 } from "./acp-adapter.ts"
+import { gitAuthorFromEnv, prepareAcpGitConfig, REPOS_DIR } from "./github-access.ts"
 import { startAcpMcpBridge, type StartedAcpMcpBridge } from "./acp-mcp-bridge.ts"
 import {
   DEFAULT_HEARTBEAT_MS,
@@ -83,14 +85,14 @@ function resolveProfile(raw: string): AcpProfileId {
   throw new Error(`Unsupported AGENT_ACP_PROFILE: ${raw}`)
 }
 
-function resolveBinary(profile: AcpProfileId): { cmd: string; args: string[] } {
+function resolveBinary(profile: AcpProfileId, cwd: string): { cmd: string; args: string[] } {
   if (profile === "antigravity") {
     const cmd = process.env.AGY_BIN?.trim() || "agy"
     return { cmd, args: ["acp", "--stdio", "--disable-telemetry"] }
   }
   const local = path.join(process.cwd(), "node_modules", ".bin", "opencode")
   const cmd = process.env.OPENCODE_BIN?.trim() || (existsSync(local) ? local : "opencode")
-  return { cmd, args: ["acp", "--cwd", process.cwd()] }
+  return { cmd, args: ["acp", "--cwd", cwd] }
 }
 
 function ensureStateDirs(profile: AcpProfileId, stateDir: string): void {
@@ -102,6 +104,33 @@ function ensureStateDirs(profile: AcpProfileId, stateDir: string): void {
     mkdirSync(path.join(stateDir, "cache"), { recursive: true })
     mkdirSync(path.join(stateDir, "state"), { recursive: true })
   }
+}
+
+/**
+ * DEVELOPER-class GitHub setup. Returns the clone workdir when git is ready, otherwise undefined (the turn then runs without GitHub).
+ * Never throws: a failure here must not crash the turn.
+ */
+function setupGithub(stateDir: string): string | undefined {
+  if (process.env.AGENT_GITHUB_SHELL !== "1" || !process.env.GH_TOKEN?.trim()) return undefined
+  try {
+    prepareAcpGitConfig({ author: gitAuthorFromEnv(process.env) })
+  } catch (error) {
+    note(`GitHub setup failed, continuing without GitHub push: ${error instanceof Error ? error.message : String(error)}`)
+    return undefined
+  }
+  if (process.env.NPM_TOKEN?.trim()) {
+    try {
+      // A REFERENCE to $NPM_TOKEN, never the token. Written only when a token exists because npm refuses to start when .npmrc names an unset variable.
+      writeFileSync(
+        path.join(stateDir, ".npmrc"),
+        "//registry.npmjs.org/:_authToken=${NPM_TOKEN}\n//npm.pkg.github.com/:_authToken=${NPM_TOKEN}\n",
+        { mode: 0o600 },
+      )
+    } catch (error) {
+      note(`could not write .npmrc (continuing): ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  return REPOS_DIR
 }
 
 async function applyRequestedModel(
@@ -246,12 +275,15 @@ async function main(): Promise<void> {
   }
 
   ensureStateDirs(profile, stateDir)
-  const { cmd, args } = resolveBinary(profile)
+  const githubWorkdir = sandboxClass === "DEVELOPER" ? setupGithub(stateDir) : undefined
+  const workdir = githubWorkdir ?? process.cwd()
+  const { cmd, args } = resolveBinary(profile, workdir)
   const childEnv = acpProcessEnv({
     profile,
     baseEnv: process.env,
     stateDir,
     gatewayApiKey,
+    ...(githubWorkdir ? { github: { ghToken: process.env.GH_TOKEN!.trim(), npmToken: process.env.NPM_TOKEN?.trim() || undefined } } : {}),
   })
 
   const mapper = new AcpEventMapper(connectorSlugs)
@@ -264,7 +296,7 @@ async function main(): Promise<void> {
   }
 
   const proc: ChildProcess = spawn(cmd, args, {
-    cwd: process.cwd(),
+    cwd: workdir,
     env: childEnv as NodeJS.ProcessEnv,
     stdio: ["pipe", "pipe", "pipe"],
   })
@@ -294,6 +326,7 @@ async function main(): Promise<void> {
         allowedMcpServers,
         allowBridgeTool: Boolean(mcpBridge),
         allowNativeWebSearch,
+        githubShell: Boolean(githubWorkdir),
       }),
     )
     .onNotification(acp.CLIENT_METHODS.session_update, ({ params }) => {
@@ -357,7 +390,7 @@ async function main(): Promise<void> {
 
     const openFreshSession = async (): Promise<AcpSessionMeta | null> => {
       const newParams: Record<string, unknown> = {
-        cwd: process.cwd(),
+        cwd: workdir,
         mcpServers,
         ...(supportsSystemPromptMeta && fullSystemPrompt
           ? { _meta: { antigravity: { systemPrompt: { append: fullSystemPrompt } } } }
@@ -384,7 +417,7 @@ async function main(): Promise<void> {
           replayingHistory = true
           const loadRes = (await conn.agent.request(acp.AGENT_METHODS.session_load, {
             sessionId: priorAcpId,
-            cwd: process.cwd(),
+            cwd: workdir,
             mcpServers,
           })) as AcpSessionMeta | null
           sessionRes = { ...(loadRes ?? {}), sessionId: priorAcpId }
