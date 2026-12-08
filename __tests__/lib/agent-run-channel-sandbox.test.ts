@@ -61,7 +61,7 @@ let store: MemoryStore
 beforeEach(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "run-channel-sandbox-"))
   store = new MemoryStore()
-  server = createRunServer({ secret: () => SECRET, port: 0, host: "127.0.0.1", socketPath: path.join(dir, "run.sock"), logDir: path.join(dir, "runs"), heartbeatMs: 60_000 })
+  server = createRunServer({ secret: () => SECRET, port: 0, host: "127.0.0.1", socketPath: path.join(dir, "run.sock"), logDir: path.join(dir, "runs"), heartbeatMs: 60_000, allowUnprotectedSocket: true })
   await server.start()
 })
 afterEach(async () => {

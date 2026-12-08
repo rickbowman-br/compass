@@ -18,6 +18,11 @@ export type SocketRunEventType = "status" | "agent" | "result" | "error" | "hear
 const MAX_EVENT_BYTES = 64 * 1024
 const RECONNECT_MS = 250
 const FINISH_WAIT_MS = 10_000
+/** Cap on lines held while disconnected. Past it the oldest non-terminal events are dropped (and noted) rather than growing without bound. */
+const MAX_UNCONFIRMED_EVENTS = 5_000
+const MAX_UNCONFIRMED_BYTES = 16 * 1024 * 1024
+/** The reconnect loop retries every RECONNECT_MS; its failures are logged at most this often. */
+const NOTE_INTERVAL_MS = 30_000
 
 export class SocketRunReporter {
   /** Set when the app asked for the run to stop. */
@@ -33,7 +38,11 @@ export class SocketRunReporter {
   private stopped = false
   private nextSeq = 1
   /** Lines written to the socket but not yet confirmed flushed, plus lines waiting for a connection. Resent after a reconnect. */
-  private unconfirmed: { seq: number; line: string }[] = []
+  private unconfirmed: { seq: number; line: string; type: SocketRunEventType; bytes: number }[] = []
+  private unconfirmedBytes = 0
+  private dropped = 0
+  private lastNoteAt = 0
+  private suppressedNotes = 0
   private reconnect: NodeJS.Timeout | undefined
 
   // Fields are declared and assigned explicitly: parameter properties are codegen syntax and abort the process at load.
@@ -53,7 +62,10 @@ export class SocketRunReporter {
     if (bytes > MAX_EVENT_BYTES) body = { truncated: true, type, bytes }
     const seq = this.nextSeq++
     const line = JSON.stringify({ op: "event", runId: this.runId, seq, type, payload: body ?? null }) + "\n"
-    this.unconfirmed.push({ seq, line })
+    const lineBytes = Buffer.byteLength(line, "utf8")
+    this.unconfirmed.push({ seq, line, type, bytes: lineBytes })
+    this.unconfirmedBytes += lineBytes
+    this.boundUnconfirmed()
     if (this.connected) this.socket?.write(line, (error) => this.confirmIfWritten(seq, error))
   }
 
@@ -75,6 +87,31 @@ export class SocketRunReporter {
     this.close()
   }
 
+  /** Drops the oldest events that are not terminal once the backlog is too big. The run server accepts a seq gap. */
+  private boundUnconfirmed() {
+    while (this.unconfirmed.length > MAX_UNCONFIRMED_EVENTS || this.unconfirmedBytes > MAX_UNCONFIRMED_BYTES) {
+      const index = this.unconfirmed.findIndex((entry) => entry.type !== "result" && entry.type !== "error")
+      if (index < 0) return
+      const [removed] = this.unconfirmed.splice(index, 1)
+      this.unconfirmedBytes -= removed!.bytes
+      this.dropped++
+      if (this.dropped === 1) this.note("run socket: backlog too large while disconnected; dropping the oldest events")
+    }
+  }
+
+  /** Reports a connection problem, but not on every 250 ms retry. */
+  private noteRateLimited(message: string) {
+    const now = Date.now()
+    if (now - this.lastNoteAt < NOTE_INTERVAL_MS) {
+      this.suppressedNotes++
+      return
+    }
+    this.lastNoteAt = now
+    const suffix = this.suppressedNotes > 0 ? ` (${this.suppressedNotes} similar messages suppressed)` : ""
+    this.suppressedNotes = 0
+    this.note(message + suffix)
+  }
+
   private close() {
     this.stopped = true
     clearTimeout(this.reconnect)
@@ -84,7 +121,10 @@ export class SocketRunReporter {
   /** A write callback with an error means the line never reached the run server: keep it for the next connection. */
   private confirmIfWritten(seq: number, error?: Error | null) {
     if (error) return
-    this.unconfirmed = this.unconfirmed.filter((entry) => entry.seq !== seq)
+    const index = this.unconfirmed.findIndex((entry) => entry.seq === seq)
+    if (index < 0) return
+    this.unconfirmedBytes -= this.unconfirmed[index]!.bytes
+    this.unconfirmed.splice(index, 1)
   }
 
   private connect() {
@@ -133,7 +173,7 @@ export class SocketRunReporter {
       this.reconnect.unref?.()
     }
     socket.on("error", (error) => {
-      if (!this.stopped) this.note(`run socket: ${error.message}`)
+      if (!this.stopped) this.noteRateLimited(`run socket: ${error.message}`)
     })
     socket.on("close", lost)
   }

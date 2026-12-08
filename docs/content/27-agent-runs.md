@@ -316,6 +316,18 @@ experimental, off-by-default reader for that case.
   (`/run`, authenticated with the `x-sandbox-secret` header), fences ownership by epoch, sends its own heartbeats, and forwards
   `cancel` to the agent process. `scripts/agent/socket-reporter.ts` is the agent-side publisher: the same surface as
   `RunReporter`, but it writes events to the run server over a unix socket instead of calling Compass over HTTP.
+- **Durability and fencing behavior:** the run server writes each event to its log before it enters the in-memory index; a disk error
+  closes that run's connections (close code 1011, the app reconnects and retries) rather than crashing the process. The highest epoch
+  seen per run is persisted beside the log (`<runId>.epoch`) and restored on start, so a stale lower epoch is still refused after a
+  restart. A torn last log line is cut back to the last newline on load. Events after a terminal `result` or `error` are rejected. A
+  `cancel` from the app is remembered per run and sent to any agent process that connects, including after a reconnect. The publisher
+  unix socket is created owner-only (umask 077), and the server refuses to start unless the provider passes `protectSocket` (tests may
+  set `allowUnprotectedSocket`). The reporter caps its backlog while disconnected (oldest non-terminal events are dropped, and noted)
+  and rate-limits its reconnect log line.
+- **Known limits:** reporter writes are not acknowledged by the run server, so an event the reporter considers sent can still be lost
+  if the server dies before storing it (no ack-level durability). Sequence numbers are assigned by the reporter and the server assumes a
+  single agent process per run; a restart of the agent process that resets its counter, or two processes publishing the same run, is not
+  handled (no multi-process seq restart).
 - **What is not included:** wiring. Nothing starts the run server inside a sandbox image, and no turn entry script uses the socket reporter
   yet, so a provider still has to supply a `runChannel()` handle and run the server itself. With the flag on and a provider whose handle
   has no `runChannel()`, the flag has no effect. Callback environment and URLs given to the sandbox are unchanged.

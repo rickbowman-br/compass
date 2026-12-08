@@ -4,7 +4,7 @@
  * for real: a WebSocket client plays the Compass app and a unix-socket client plays the agent process. What a real sandbox adds
  * (the network edge, the root-owned socket, the unprivileged user) is checked against a real sandbox, not here.
  */
-import { mkdtempSync, rmSync, readFileSync } from "node:fs"
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, statSync } from "node:fs"
 import net from "node:net"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -24,7 +24,7 @@ let sockets: net.Socket[] = []
 let clients: WebSocket[] = []
 
 function make(over: Record<string, unknown> = {}): Server {
-  return createRunServer({ secret: () => SECRET, port: 0, host: "127.0.0.1", socketPath: path.join(dir, "run.sock"), logDir: path.join(dir, "runs"), heartbeatMs: 60_000, ...over })
+  return createRunServer({ secret: () => SECRET, port: 0, host: "127.0.0.1", socketPath: path.join(dir, "run.sock"), logDir: path.join(dir, "runs"), heartbeatMs: 60_000, allowUnprotectedSocket: true, ...over })
 }
 const url = (runId = RUN, epoch = 1, from = 0) => `ws://127.0.0.1:${portOf(server)}/run?runId=${runId}&epoch=${epoch}&from=${from}`
 
@@ -266,5 +266,107 @@ describe("run server", () => {
     expect(server.publish(RUN, 0, "agent", {})).toBe(false)
     expect(server.publish(RUN, 1, "bogus", {})).toBe(false)
     expect(server.publish("x", 1, "agent", {})).toBe(false)
+  })
+
+  it("does not crash when the log cannot be written: the event is not stored and the run's connections are closed with an error", async () => {
+    const { frames, state } = app()
+    const p = await publisher()
+    await until(() => frames.some((f) => f.t === "hello"))
+    p.send(1, "agent", { n: 1 })
+    await until(() => frames.some((f) => f.t === "ev"))
+    // Make the next write fail: swap the open log for a directory by closing the fd and putting a directory in its place.
+    const run = server.runs.get(RUN)!
+    const logFile = path.join(dir, "runs", `${RUN}.ndjson`)
+    const { closeSync } = await import("node:fs")
+    closeSync(run.fd as number)
+    run.fd = null
+    rmSync(logFile)
+    mkdirSync(logFile)
+    expect(server.publish(RUN, 2, "agent", { n: 2 })).toBe(false)
+    expect(run.lastSeq).toBe(1)
+    expect(run.events.map((e: { seq: number }) => e.seq)).toEqual([1])
+    await until(() => !!state.closed)
+    expect(state.closed?.code).toBe(1011)
+    // the process is alive and other runs are unaffected
+    expect(server.publish("run-bbbbbbbb-0002", 1, "agent", {})).toBe(true)
+  })
+
+  it("delivers a cancel that arrived before the agent process began, and one that arrives after a reconnect", async () => {
+    const { ws, frames } = app()
+    await until(() => frames.some((f) => f.t === "hello"))
+    ws.send(JSON.stringify({ t: "cancel", reason: "early" }))
+    await until(() => server.runs.get(RUN)?.cancelRequested === "early")
+    const p = await publisher()
+    await until(() => p.incoming.length === 1)
+    expect(p.incoming[0]).toEqual({ op: "cancel", runId: RUN, reason: "early" })
+    // the agent process reconnects (its socket dropped): the cancel is delivered again, it is not one-shot
+    p.sock.destroy()
+    const again = await publisher()
+    await until(() => again.incoming.length === 1)
+    expect(again.incoming[0]).toEqual({ op: "cancel", runId: RUN, reason: "early" })
+  })
+
+  it("keeps the epoch fence across a restart: a stale lower epoch is still refused (4001)", async () => {
+    const first = app(RUN, 7)
+    await until(() => first.frames.some((f) => f.t === "hello"))
+    first.ws.terminate()
+    await server.stop()
+    server = make()
+    await server.start()
+    const stale = app(RUN, 6)
+    await until(() => !!stale.state.closed)
+    expect(stale.state.closed?.code).toBe(CLOSE.STALE_EPOCH)
+    const current = app(RUN, 7)
+    await until(() => current.frames.some((f) => f.t === "hello"))
+    expect(current.state.closed).toBeNull()
+  })
+
+  it("cuts a torn last line back to the last newline on load, so later appends stay parseable", async () => {
+    await server.stop()
+    const logDir = path.join(dir, "runs")
+    const file = path.join(logDir, `${RUN}.ndjson`)
+    const good = [1, 2].map((seq) => JSON.stringify({ seq, type: "agent", payload: { seq } })).join("\n") + "\n"
+    writeFileSync(file, good + '{"seq":3,"type":"ag')
+    server = make()
+    await server.start()
+    expect(readFileSync(file, "utf8")).toBe(good)
+    expect(server.runs.get(RUN)!.lastSeq).toBe(2)
+    expect(server.publish(RUN, 3, "agent", { seq: 3 })).toBe(true)
+    const lines = readFileSync(file, "utf8").trim().split("\n")
+    expect(lines.map((l) => JSON.parse(l).seq)).toEqual([1, 2, 3])
+  })
+
+  it("refuses to start without protectSocket unless explicitly opted out", async () => {
+    const unsafe = make({ socketPath: path.join(dir, "n.sock"), logDir: path.join(dir, "n"), allowUnprotectedSocket: false })
+    await expect(unsafe.start()).rejects.toThrow(/protectSocket is required/)
+    expect(() => statSync(path.join(dir, "n.sock"))).toThrow()
+  })
+
+  it("creates the publisher socket owner-only", async () => {
+    expect(statSync(path.join(dir, "run.sock")).mode & 0o077).toBe(0)
+  })
+
+  it("rejects events after a terminal result or error, but accepts a redelivery of stored ones", async () => {
+    expect(server.publish(RUN, 1, "agent", {})).toBe(true)
+    expect(server.publish(RUN, 2, "result", { ok: true })).toBe(true)
+    expect(server.publish(RUN, 3, "agent", { late: true })).toBe(false)
+    expect(server.publish(RUN, 3, "error", {})).toBe(false)
+    expect(server.publish(RUN, 2, "result", { ok: true })).toBe(true)
+    expect(server.runs.get(RUN)!.lastSeq).toBe(2)
+    expect(readFileSync(path.join(dir, "runs", `${RUN}.ndjson`), "utf8").trim().split("\n")).toHaveLength(2)
+  })
+
+  it("measures event size in bytes, not characters", async () => {
+    const small = make({ socketPath: path.join(dir, "b.sock"), logDir: path.join(dir, "b"), maxEventBytes: 300 })
+    await small.start()
+    try {
+      // 120 three-byte characters: ~120 chars of text but ~360 bytes, over the 300-byte cap
+      small.publish(RUN, 1, "agent", { text: "€".repeat(120) })
+      expect(JSON.parse(small.runs.get(RUN)!.events[0]!.line).payload).toMatchObject({ truncated: true })
+      small.publish(RUN, 2, "agent", { text: "€".repeat(10) })
+      expect(small.runs.get(RUN)!.bytes).toBe(small.runs.get(RUN)!.events.reduce((n: number, e: { line: string }) => n + Buffer.byteLength(e.line), 0))
+    } finally {
+      await small.stop()
+    }
   })
 })

@@ -28,7 +28,7 @@ const reporter = () => new SocketRunReporter(RUN, path.join(dir, "run.sock"), (m
 beforeEach(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "socket-reporter-"))
   notes.length = 0
-  server = createRunServer({ secret: () => SECRET, port: 0, host: "127.0.0.1", socketPath: path.join(dir, "run.sock"), logDir: path.join(dir, "runs"), heartbeatMs: 60_000 })
+  server = createRunServer({ secret: () => SECRET, port: 0, host: "127.0.0.1", socketPath: path.join(dir, "run.sock"), logDir: path.join(dir, "runs"), heartbeatMs: 60_000, allowUnprotectedSocket: true })
   await server.start()
 })
 afterEach(async () => {
@@ -128,6 +128,44 @@ describe("SocketRunReporter", () => {
     await r.finish("result", { text: "ok" })
     await until(() => (server.runs.get(RUN)?.lastSeq ?? 0) === 4)
     expect(server.runs.get(RUN)!.events.map((e: { seq: number }) => e.seq)).toEqual([1, 2, 3, 4])
+  })
+
+  it("delivers a cancel the app sent before this reporter connected", async () => {
+    const { ws, frames } = app()
+    await until(() => frames.some((f) => f.t === "hello"))
+    ws.send(JSON.stringify({ t: "cancel", reason: "early" }))
+    await until(() => server.runs.get(RUN)?.cancelRequested === "early")
+    const r = reporter()
+    r.start()
+    await until(() => r.canceledStatus !== undefined)
+    expect(r.canceledStatus).toBe("CANCELED (early)")
+  })
+
+  it("keeps working while the run server rejects events after a terminal one", async () => {
+    const r = reporter()
+    r.start()
+    await r.finish("result", { text: "done" })
+    expect(server.publish(RUN, 2, "agent", {})).toBe(false)
+    expect(server.runs.get(RUN)!.lastSeq).toBe(1)
+  })
+
+  it("bounds the backlog while disconnected, never dropping the terminal event", async () => {
+    const r = new SocketRunReporter(RUN, path.join(dir, "missing.sock"), (m) => notes.push(m))
+    for (let i = 0; i < 6000; i++) r.enqueue("agent", { i })
+    r.enqueue("result", { done: true })
+    const held = (r as unknown as { unconfirmed: { seq: number; type: string }[] }).unconfirmed
+    expect(held.length).toBeLessThanOrEqual(5000)
+    expect(held[held.length - 1]).toMatchObject({ type: "result" })
+    expect(notes.filter((m) => m.includes("backlog too large"))).toHaveLength(1)
+  })
+
+  it("rate-limits the disconnected log line instead of logging every reconnect", async () => {
+    const own: string[] = [] // not the shared `notes`: reporters left over from earlier tests may still be logging into it
+    const r = new SocketRunReporter(RUN, path.join(dir, "missing.sock"), (m) => own.push(m))
+    r.start()
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+    ;(r as unknown as { close: () => void }).close()
+    expect(own.filter((m) => m.startsWith("run socket:"))).toHaveLength(1)
   })
 
 })
