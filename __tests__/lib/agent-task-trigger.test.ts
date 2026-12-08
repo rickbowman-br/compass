@@ -104,10 +104,16 @@ const prisma: Row = {
   }),
 }
 vi.mock("@/lib/db", () => ({ default: () => prisma }))
+// Delegates to the real resolver; one test overrides it once to report a DEVELOPER-class pick without building a developer snapshot.
+vi.mock("@/lib/agent-sandbox-class", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/agent-sandbox-class")>()
+  return { ...actual, resolveRunSnapshot: vi.fn(actual.resolveRunSnapshot) }
+})
 // `after` only exists inside a request; the trigger's own fallback (run inline) is exercised by passing `defer` explicitly.
 vi.mock("next/server", () => ({ after: () => { throw new Error("outside a request scope") } }))
 
 import { startRunForAssignedTask, buildTaskContext, taskConversationId, UNSTARTED_RUN_GRACE_MS, type AgentRunOutcome } from "@/lib/agent-task-trigger"
+import { resolveRunSnapshot } from "@/lib/agent-sandbox-class"
 import { resetAgentColumnsAvailabilityCache } from "@/lib/agent-ownership"
 import { resetAgentRunAttributionAvailabilityCache, resetAgentRunsAvailabilityCache } from "@/lib/agent-runs"
 
@@ -120,7 +126,9 @@ const externalAgent = { id: "agent-ext", name: "CI bot", ownerUserId: "owner", o
 const launch = vi.fn(async () => ({ started: true }))
 const defer = vi.fn(async (task: () => Promise<unknown>) => { await task() })
 const finalize = vi.fn(async (args: Row) => { const run = db.state.agentRun.find((r) => r.id === args.runId); if (run) run.status = args.status; return { finalized: true } })
-const deps = { finalize: finalize as unknown as typeof import("@/lib/agent-runs").finalizeAgentRun, now: () => new Date(), getSnapshotId: async () => "snap-1", launch, defer, origin: () => "https://compass.test", env: { ANTHROPIC_API_KEY: "key", MCP_BYPASS_SECRET: "bypass" } as Record<string, string | undefined>, prisma: prisma as any }
+const GITHUB_ENV = { GH_TOKEN: "ghs_minted", AGENT_GITHUB_REPOS: "acme/app", GIT_AUTHOR_NAME: "Triage" }
+const githubEnv = vi.fn(async (..._args: unknown[]): Promise<Record<string, string> | null> => GITHUB_ENV)
+const deps = { githubEnv, finalize: finalize as unknown as typeof import("@/lib/agent-runs").finalizeAgentRun, now: () => new Date(), getSnapshotId: async () => "snap-1", launch, defer, origin: () => "https://compass.test", env: { ANTHROPIC_API_KEY: "key", MCP_BYPASS_SECRET: "bypass" } as Record<string, string | undefined>, prisma: prisma as any }
 
 function assignTo(agentId: string | null, over: Row = {}) {
   db.state.task = [{ id: "task-1", workspaceId: WS, title: "Fix the signup copy", description: "Tighten it.", seqPrefix: "TASK", seqNumber: 7, assigneeAgentId: agentId, ...over }]
@@ -322,6 +330,32 @@ describe("what does not start a run", () => {
     const outcome = await trigger()
     expect(outcome).toMatchObject({ status: "refused", code: "USER_LIMIT_REACHED" })
     expect(runs()).toHaveLength(0)
+  })
+})
+
+describe("the GitHub env a task-assigned run launches with", () => {
+  it("carries the minted env, docs, and a STANDARD developer block, minted for this workspace and agent", async () => {
+    expect(await trigger()).toMatchObject({ status: "started" })
+    const [context] = launch.mock.calls[0] as unknown as [Row]
+    expect(githubEnv).toHaveBeenCalledWith(expect.anything(), WS, sharedAgent.id)
+    expect(context.githubEnv).toMatchObject({ GH_TOKEN: "ghs_minted", AGENT_GITHUB_REPOS: "acme/app" })
+    expect(context.docs).toBe(true)
+    expect(context.developer).toMatchObject({ enabled: false })
+    expect(context).not.toHaveProperty("reuseConversationSandbox")
+  })
+
+  it("enables developer tooling (and passes the package token) for a DEVELOPER-class agent", async () => {
+    vi.mocked(resolveRunSnapshot).mockResolvedValueOnce({ ok: true, snapshotId: "dev-snap", sandboxClass: "DEVELOPER" })
+    await trigger({}, { env: { ...deps.env, COMPASS_NPM_TOKEN: "npm-tok" } })
+    const [context] = launch.mock.calls[0] as unknown as [Row]
+    expect(context.snapshotId).toBe("dev-snap")
+    expect(context.developer).toEqual({ enabled: true, npmToken: "npm-tok" })
+  })
+
+  it("still launches, with githubEnv null, when no GitHub env could be minted", async () => {
+    expect(await trigger({}, { githubEnv: async () => null })).toMatchObject({ status: "started" })
+    const [context] = launch.mock.calls[0] as unknown as [Row]
+    expect(context.githubEnv).toBeNull()
   })
 })
 

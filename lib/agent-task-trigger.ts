@@ -47,6 +47,8 @@ import { workspaceFraming } from "@/lib/agent-run-sandbox"
 import { HANDOFF_POLICIES } from "@/lib/agent-handoff-kinds"
 import { trustedCompassBaseUrl } from "@/lib/compass-url"
 import { sandboxAppOrigin } from "@/lib/sandbox-provider-select"
+import { readGithubLaunchEnv, type GithubLaunchEnvReader } from "@/lib/agent-launch-github"
+import { developerNpmToken } from "@/lib/agent-github-access"
 import { displayIdFromRow } from "@/lib/work-item-ids"
 import { createHash } from "node:crypto"
 import { isDsqlWriteConflict } from "@/lib/dsql-conflict"
@@ -90,6 +92,8 @@ export type TriggerDeps = {
   /** Runs `task` after the caller has its answer; falls back to running it inline outside a request scope. */
   defer: (task: () => Promise<unknown>) => Promise<void> | void
   launch: (context: LaunchContext) => Promise<unknown>
+  /** GitHub env for the sandbox (token minted per run); null leaves the shell off. */
+  githubEnv: GithubLaunchEnvReader
   finalize: typeof finalizeAgentRun
   now: () => Date
   origin: () => string
@@ -138,6 +142,7 @@ function defaultDeps(): TriggerDeps {
     getSnapshotId: getGoldenSnapshotId,
     defer: defaultDefer,
     launch: launchQueuedAgentRun,
+    githubEnv: readGithubLaunchEnv,
     finalize: finalizeAgentRun,
     now: () => new Date(),
     origin: () => trustedCompassBaseUrl().origin,
@@ -331,6 +336,10 @@ async function run(input: TriggerInput, deps: TriggerDeps): Promise<AgentRunOutc
     "Assistant:",
   ].join("\n\n")
 
+  // The same GitHub env and developer tooling an interactive turn gets; without them a docker-provider run cannot push.
+  const githubEnv = await deps.githubEnv(prisma, task.workspaceId, runAgent.id)
+  const developer = { enabled: picked.sandboxClass === "DEVELOPER", npmToken: developerNpmToken(deps.env) }
+
   await deps.defer(() => deps.launch({
     prisma,
     run: created.run,
@@ -348,6 +357,9 @@ async function run(input: TriggerInput, deps: TriggerDeps): Promise<AgentRunOutc
     budgetMs: DEFAULT_AGENT_RUN_BUDGET_MS,
     mcpBaseUrl: sandboxAppOrigin(deps.origin()),
     bypassSecret: deps.env.MCP_BYPASS_SECRET,
+    docs: true,
+    githubEnv,
+    developer,
   }))
 
   return { status: "started", agentName: runAgent.name, runId: created.run.id, conversationId: conversation.id, conversationUrl: conversationUrl(conversation.id) }

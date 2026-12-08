@@ -43,6 +43,9 @@ import { AgentRunError, DEFAULT_AGENT_RUN_BUDGET_MS, agentRunAttributionAvailabl
 import { launchQueuedAgentRun, type LaunchContext } from "@/lib/agent-run-launch"
 import { workspaceFraming } from "@/lib/agent-run-sandbox"
 import { trustedCompassBaseUrl } from "@/lib/compass-url"
+import { sandboxAppOrigin } from "@/lib/sandbox-provider-select"
+import { readGithubLaunchEnv, type GithubLaunchEnvReader } from "@/lib/agent-launch-github"
+import { developerNpmToken } from "@/lib/agent-github-access"
 import { agentRunCredentialSource, logAgentRunCredentialSource } from "@/lib/agent-credential-source"
 import { runTypedLinkTransaction } from "@/lib/typed-links"
 import { checkSpawnLimits, descendantsOf, discardSpawnedThread, lineageOf, recordSpawnLink, spawnsForUserSince, spawnsSince } from "@/lib/links/thread-links"
@@ -56,6 +59,8 @@ export type SpawnDeps = {
   /** Runs the task after the caller has its answer; falls back to running it inline outside a request scope. */
   defer: (task: () => Promise<unknown>) => Promise<void> | void
   launch: (context: LaunchContext) => Promise<unknown>
+  /** GitHub env for the sandbox (token minted per run); null leaves the shell off. */
+  githubEnv: GithubLaunchEnvReader
   origin: () => string
   env: Record<string, string | undefined>
 }
@@ -76,6 +81,7 @@ function defaultDeps(): SpawnDeps {
     getSnapshotId: getGoldenSnapshotId,
     defer: defaultDefer,
     launch: launchQueuedAgentRun,
+    githubEnv: readGithubLaunchEnv,
     origin: () => trustedCompassBaseUrl().origin,
     env: process.env,
   }
@@ -246,6 +252,10 @@ export async function startAgentThread(
     "Assistant:",
   ].join("\n\n")
 
+  // The same GitHub env and developer tooling an interactive turn gets; without them a docker-provider run cannot push.
+  const githubEnv = await deps.githubEnv(prisma, input.workspaceId, runAgent.id)
+  const developer = { enabled: picked.sandboxClass === "DEVELOPER", npmToken: developerNpmToken(deps.env) }
+
   await deps.defer(() =>
     deps.launch({
       prisma,
@@ -262,8 +272,11 @@ export async function startAgentThread(
       gatewayApiKey,
       acpAuth: acpAuth?.ok ? acpAuth : null,
       budgetMs: DEFAULT_AGENT_RUN_BUDGET_MS,
-      mcpBaseUrl: deps.origin(),
+      mcpBaseUrl: sandboxAppOrigin(deps.origin()),
       bypassSecret: deps.env.MCP_BYPASS_SECRET,
+      docs: true,
+      githubEnv,
+      developer,
     }),
   )
 
