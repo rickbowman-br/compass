@@ -24,6 +24,8 @@ const m = vi.hoisted(() => ({
   recordSpawnLink: vi.fn(),
   discardSpawnedThread: vi.fn(),
   launch: vi.fn(),
+  githubEnv: vi.fn(),
+  sandboxClass: { value: "STANDARD" },
   tx: { agentConversation: { create: vi.fn() } },
   FakeSelectionError: class extends Error {
     constructor(message: string, readonly code: string) {
@@ -51,7 +53,8 @@ vi.mock("@/lib/agent-limits", () => ({ checkAgentUsageLimit: m.usage, checkAgent
 vi.mock("@/lib/workspace-anthropic-key", () => ({ resolveWorkspaceAgentModel: async () => ({ ok: true, provider: "anthropic" }) }))
 vi.mock("@/lib/agent-harness", () => ({ resolveAgentHarness: () => "claude", resolveGatewayCredential: async () => undefined }))
 vi.mock("@/lib/agent-runtime-config", () => ({ getGoldenSnapshotId: async () => "snap-1" }))
-vi.mock("@/lib/agent-sandbox-class", () => ({ resolveRunSnapshot: async () => ({ ok: true, snapshotId: "snap-1" }) }))
+vi.mock("@/lib/agent-sandbox-class", () => ({ resolveRunSnapshot: async () => ({ ok: true, snapshotId: "snap-1", sandboxClass: m.sandboxClass.value }) }))
+vi.mock("@/lib/sandbox-provider-select", () => ({ sandboxAppOrigin: (origin: string) => "sandbox+" + origin }))
 vi.mock("@/lib/agent-runtime-snapshots", () => ({ getRuntimeSnapshot: async () => null }))
 vi.mock("@/lib/agent-run-identity", () => ({ AgentSelectionError: m.FakeSelectionError, resolveRunAgent: m.resolveRunAgent }))
 vi.mock("@/lib/agent-runs", () => ({
@@ -89,7 +92,7 @@ const prisma = {
 }
 const defer = vi.fn(async (task: () => Promise<unknown>) => void (await task()))
 const ENV_ON = { AGENT_THREAD_SPAWN_ENABLED: "1", AGENT_THREAD_SPAWN_AGENT_IDS: AGENT + "," + OTHER_AGENT }
-const deps = { prisma: prisma as never, getSnapshotId: async () => "snap-1", defer, launch: m.launch, origin: () => "https://compass.test", env: ENV_ON as Record<string, string | undefined> }
+const deps = { prisma: prisma as never, getSnapshotId: async () => "snap-1", defer, launch: m.launch, githubEnv: m.githubEnv, origin: () => "https://compass.test", env: ENV_ON as Record<string, string | undefined> }
 const withEnv = (env: Record<string, string | undefined>) => ({ ...deps, env })
 const STANDARD = { writesWorkspace: true, sandboxClass: "STANDARD", usesOwnerConnectors: false, orgAdminGrants: new Set<string>() }
 /** Nothing was created, started or launched. */
@@ -124,6 +127,8 @@ beforeEach(() => {
   m.caps.mockResolvedValue({ allowed: true })
   m.createAgentRun.mockResolvedValue({ run: { id: "run-child", deadlineAt: new Date() }, workerToken: "tok", sandboxName: "sbx" })
   m.launch.mockResolvedValue({ started: true })
+  m.sandboxClass.value = "STANDARD"
+  m.githubEnv.mockResolvedValue({ GH_TOKEN: "ghs_minted", AGENT_GITHUB_REPOS: "acme/app" })
   defer.mockImplementation(async (task: () => Promise<unknown>) => void (await task()))
 })
 
@@ -382,6 +387,7 @@ describe("starting a thread", () => {
     const launched = m.launch.mock.calls[0][0]
     expect(launched).toMatchObject({ userId: USER, snapshotId: "snap-1", sandboxName: "sbx", workerToken: "tok" })
     expect(launched.agent.id).toBe(AGENT)
+    expect(launched.mcpBaseUrl).toBe("sandbox+https://compass.test")
     expect(launched.prompt).toContain("FRAMING")
     expect(launched.prompt).toContain("Audit the access checks")
 
@@ -410,6 +416,25 @@ describe("starting a thread", () => {
     const warned = (console.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls.find((call) => call[0] === "[agent-thread-spawn] refused")
     expect(warned?.[1]).toMatchObject({ code: "DAY_LIMIT", workspaceId: WS, userId: USER, agentId: AGENT, runId: RUN })
     expect(JSON.stringify(warned)).not.toContain("SECRET PROMPT TEXT")
+  })
+
+  it("launches with the minted GitHub env, docs, and developer tooling matching the agent's sandbox class", async () => {
+    await run()
+    expect(m.githubEnv).toHaveBeenCalledWith(prisma, WS, AGENT)
+    expect(m.launch.mock.calls[0][0]).toMatchObject({ githubEnv: { GH_TOKEN: "ghs_minted", AGENT_GITHUB_REPOS: "acme/app" }, docs: true, developer: { enabled: false } })
+    expect(m.launch.mock.calls[0][0]).not.toHaveProperty("reuseConversationSandbox")
+
+    m.launch.mockClear()
+    m.sandboxClass.value = "DEVELOPER"
+    await run()
+    expect(m.launch.mock.calls[0][0].developer).toMatchObject({ enabled: true })
+  })
+
+  it("still launches, with githubEnv null, when no GitHub env could be minted", async () => {
+    m.githubEnv.mockResolvedValue(null)
+    const result = await run()
+    expect(result.structuredContent.ok).toBe(true)
+    expect(m.launch.mock.calls[0][0].githubEnv).toBeNull()
   })
 
   it("removes the child and its link, and launches nothing, when the run cannot be created", async () => {
