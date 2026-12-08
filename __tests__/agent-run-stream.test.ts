@@ -105,29 +105,29 @@ describe("applyAgentSdkEvent", () => {
 describe("applyToolProgress", () => {
   const running = fold([sdk({ type: "tool_use", id: "b1", name: "Bash", input: { command: "pnpm install" } })])
 
-  it("attaches the start time and output tail to the running step", () => {
-    const next = applyToolProgress({ toolUseId: "b1", startedAt: 1_000, tail: "resolving\ndownloading" }, running)
-    expect(next.steps[0]?.progress).toEqual({ startedAt: 1_000, tail: "resolving\ndownloading" })
+  it("derives the start from the server-reported elapsed time and this browser's receive time, never the server clock; attaches the start time and output tail to the running step", () => {
+    const next = applyToolProgress({ toolUseId: "b1", elapsedMs: 4_000, tail: "resolving\ndownloading" }, running, 10_000)
+    expect(next.steps[0]?.progress).toEqual({ startedAt: 6_000, tail: "resolving\ndownloading" })
   })
 
   it("returns the same state for an unchanged, unknown or malformed update", () => {
-    const once = applyToolProgress({ toolUseId: "b1", startedAt: 1_000, tail: "x" }, running)
-    expect(applyToolProgress({ toolUseId: "b1", startedAt: 1_000, tail: "x" }, once)).toBe(once)
-    expect(applyToolProgress({ toolUseId: "nope", startedAt: 1_000, tail: "x" }, running)).toBe(running)
-    expect(applyToolProgress({ toolUseId: "b1", startedAt: "soon", tail: "x" }, running)).toBe(running)
+    const once = applyToolProgress({ toolUseId: "b1", elapsedMs: 1_000, tail: "x" }, running)
+    expect(applyToolProgress({ toolUseId: "b1", elapsedMs: 2_000, tail: "x" }, once)).toBe(once)
+    expect(applyToolProgress({ toolUseId: "nope", elapsedMs: 1_000, tail: "x" }, running)).toBe(running)
+    expect(applyToolProgress({ toolUseId: "b1", elapsedMs: "soon", tail: "x" }, running)).toBe(running)
     expect(applyToolProgress(null, running)).toBe(running)
   })
 
   it("never reopens a settled step, and drops progress when a step settles", () => {
-    const withProgress = applyToolProgress({ toolUseId: "b1", startedAt: 1_000, tail: "x" }, running)
+    const withProgress = applyToolProgress({ toolUseId: "b1", elapsedMs: 1_000, tail: "x" }, running)
     const settled = applyAgentSdkEvent({ type: "user", message: { message: { content: [{ type: "tool_result", tool_use_id: "b1", content: "ok" }] } } }, withProgress)
     expect(settled.steps[0]?.status).toBe("done")
     expect(settled.steps[0]?.progress).toBeUndefined()
-    expect(applyToolProgress({ toolUseId: "b1", startedAt: 1_000, tail: "late" }, settled)).toBe(settled)
+    expect(applyToolProgress({ toolUseId: "b1", elapsedMs: 1_000, tail: "late" }, settled)).toBe(settled)
   })
 
   it("caps the tail it keeps", () => {
-    const next = applyToolProgress({ toolUseId: "b1", startedAt: 1, tail: "y".repeat(10_000) }, running)
+    const next = applyToolProgress({ toolUseId: "b1", elapsedMs: 1, tail: "y".repeat(10_000) }, running)
     expect(next.steps[0]?.progress?.tail).toHaveLength(4000)
   })
 })

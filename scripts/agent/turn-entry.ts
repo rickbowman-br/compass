@@ -673,6 +673,8 @@ async function main(): Promise<void> {
     const progressReporter = reporter
     toolProgress = new ToolProgressTracker({ emit: (progress) => progressReporter.enqueue("status", { phase: "running", progress }) })
     toolProgress.prepare()
+    // Delete the teed output files however the turn ends (result, error, abort); dispose is idempotent.
+    process.once("exit", () => toolProgress?.dispose())
   }
 
   // ADR 0019: docs are file-shaped only when the host materialized them. Claim-scoped

@@ -22,9 +22,13 @@ The conversation shows the agent's progress as it happens: the text it is writin
 and the Compass tools it is using, in order.
 
 A shell command that is still running shows how long it has been going and the last few lines it has
-printed, so a slow install or a hung server start no longer looks like a blind spinner. The elapsed time ticks in
-your browser; the output refreshes about every four seconds while it changes, and both disappear when the command
-finishes.
+printed, so a slow install or a hung server start no longer looks like a blind spinner. The elapsed time is
+measured on the server and ticks in your browser, so a wrong clock on your device does not skew it. The output
+refreshes about every ten seconds while it changes, and less often the longer a command runs; both disappear when
+the command finishes. Output is captured only up to about 2 MB per command, so a very chatty command stops
+updating its preview after that (the command itself is unaffected), and the captured files are deleted when the
+command ends. These updates are stored with the run's other events and are capped per turn so they cannot use up
+the run's event budget.
 
 Underneath the transcript you will see a note — *This runs on the server, you can
 close this tab and pick the reply up here later.* That note is the signal that the

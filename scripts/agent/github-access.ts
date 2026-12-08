@@ -17,6 +17,7 @@
 
 import { execFileSync } from "node:child_process"
 import { checkBashCommand, PROTECTED_BRANCHES } from "./bash-guard.ts"
+import { OUTPUT_FILE_LIMIT_KIB } from "./tool-progress.ts"
 
 /** The Unix user every agent Bash command runs as. */
 export const JAIL_USER = "agentbash"
@@ -168,7 +169,9 @@ export function buildJailedCommand(userCommand: string, env: Env = process.env, 
   const encoded = Buffer.from(userCommand, "utf8").toString("base64")
   // The output is also teed to a world-readable file so the agent process can show the user what a long command is printing
   // (scripts/agent/tool-progress.ts). The redirect is set up before the command runs, so its exit status is untouched.
-  const tee = outputFile ? `umask 022; exec > >(tee -a ${shellQuote(outputFile)}) 2>&1; ` : ""
+  // `ulimit -f` caps the file (KiB) so a command that prints without end cannot fill /tmp; SIGXFSZ is ignored so tee only stops
+  // writing the file, and keeps passing the output through. Its own stderr is dropped so that failure cannot leak into the output.
+  const tee = outputFile ? `umask 022; exec > >(trap '' XFSZ; ulimit -f ${OUTPUT_FILE_LIMIT_KIB}; exec tee -a ${shellQuote(outputFile)} 2>/dev/null) 2>&1; ` : ""
   const inner = `${tee}umask 002; cd ${REPOS_DIR} || exit 1; eval "$(printf %s ${encoded} | base64 -d)"`
   return [
     "sudo -n -u",
@@ -199,7 +202,7 @@ function deny(reason: string): Record<string, unknown> {
 }
 
 /** PreToolUse hook for Bash: policy check, then rewrite into the jail. Fails closed. */
-export function createBashPreToolUseHook(env: Env = process.env, progress?: { fileFor: (toolUseId: string) => string; onStart: (toolUseId: string) => void }) {
+export function createBashPreToolUseHook(env: Env = process.env, progress?: { fileFor: (toolUseId: string) => string | undefined; onStart: (toolUseId: string) => void }) {
   return async function bashPreToolUse(input: unknown): Promise<Record<string, unknown>> {
     try {
       const event = (input ?? {}) as { tool_name?: unknown; tool_input?: unknown; tool_use_id?: unknown }
@@ -209,7 +212,7 @@ export function createBashPreToolUseHook(env: Env = process.env, progress?: { fi
       if (!decision.allowed) return deny(decision.reason)
       const toolUseId = typeof event.tool_use_id === "string" && event.tool_use_id ? event.tool_use_id : undefined
       const outputFile = progress && toolUseId ? progress.fileFor(toolUseId) : undefined
-      if (progress && toolUseId) progress.onStart(toolUseId)
+      if (progress && toolUseId && outputFile) progress.onStart(toolUseId)
       return {
         hookSpecificOutput: {
           hookEventName: "PreToolUse",

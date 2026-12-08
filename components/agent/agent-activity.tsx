@@ -61,7 +61,10 @@ function StepRow({ step }: { step: ToolStep }) {
         <div className="flex items-center gap-1.5">{body}</div>
       )}
       {step.status === "running" && step.progress?.tail && (
-        <pre className="mt-1 ml-4 max-h-24 overflow-hidden rounded-md bg-surface-inset p-2 font-mono text-[11px] leading-snug break-words whitespace-pre-wrap text-text-secondary" aria-label="Latest output">{step.progress.tail}</pre>
+        // flex-col-reverse pins the newest (last) lines to the bottom edge, so a crop hides the oldest ones. Hidden from screen readers: it redraws every few seconds.
+        <div className="mt-1 ml-4 flex max-h-24 flex-col-reverse overflow-hidden rounded-md bg-surface-inset p-2" aria-hidden="true">
+          <pre className="font-mono text-[11px] leading-snug break-words whitespace-pre-wrap text-text-secondary">{step.progress.tail}</pre>
+        </div>
       )}
       {open && (
         <div className="mt-1 ml-4 space-y-1 rounded-md bg-surface-inset p-2 font-mono text-[11px] leading-snug break-words whitespace-pre-wrap">

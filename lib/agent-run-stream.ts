@@ -28,6 +28,7 @@ export type ToolStep = {
   progress?: ToolProgress
 }
 
+/** `startedAt` is on THIS browser's clock: the worker's reported elapsed time subtracted from when the update arrived. */
 export type ToolProgress = { startedAt: number; tail: string }
 
 export type PlanItemStatus = "pending" | "in_progress" | "completed"
@@ -141,17 +142,20 @@ function settleStep(steps: ToolStep[], id: string, isError: boolean, result: str
  * Fold a worker `status` event's `progress` (the output tail of a Bash call that is still running) into the matching step.
  * Anything that does not name a running step is ignored, so a late or replayed update can never reopen a settled one.
  */
-export function applyToolProgress(progress: unknown, state: AgentTurnState): AgentTurnState {
-  const p = progress as { toolUseId?: unknown; startedAt?: unknown; tail?: unknown } | null | undefined
-  if (!p || typeof p.toolUseId !== "string" || typeof p.startedAt !== "number" || !Number.isFinite(p.startedAt)) return state
+export function applyToolProgress(progress: unknown, state: AgentTurnState, now: number = Date.now()): AgentTurnState {
+  const p = progress as { toolUseId?: unknown; elapsedMs?: unknown; tail?: unknown } | null | undefined
+  if (!p || typeof p.toolUseId !== "string" || typeof p.elapsedMs !== "number" || !Number.isFinite(p.elapsedMs) || p.elapsedMs < 0) return state
+  // The worker's wall clock is never compared with this browser's: only how long the call has run, counted from receipt.
+  const startedAt = now - p.elapsedMs
   const tail = typeof p.tail === "string" ? p.tail.slice(0, 4000) : ""
   let changed = false
   const steps = state.steps.map((step) => {
     if (step.id !== p.toolUseId || step.status !== "running") return step
     const prev = step.progress
-    if (prev && prev.startedAt === p.startedAt && prev.tail === tail) return step
+    // An unchanged tail keeps the origin we already have, so the clock does not jump and nothing re-renders.
+    if (prev && prev.tail === tail) return step
     changed = true
-    return { ...step, progress: { startedAt: p.startedAt as number, tail } }
+    return { ...step, progress: { startedAt: prev?.startedAt ?? startedAt, tail } }
   })
   return changed ? { ...state, steps } : state
 }
