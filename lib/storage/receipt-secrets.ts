@@ -1,3 +1,4 @@
+import { shouldUseLocalStorage } from "@/lib/artifact-storage"
 import { resolveStorageBackend } from "@/lib/storage/config"
 
 /**
@@ -8,5 +9,9 @@ import { resolveStorageBackend } from "@/lib/storage/config"
 export function privateUploadReceiptSecret(): string | null {
   const explicit = process.env.ARTIFACT_UPLOAD_RECEIPT_SECRET?.trim()
   if (explicit) return explicit
-  return resolveStorageBackend() === "s3" ? null : process.env.ARTIFACT_BLOB_READ_WRITE_TOKEN?.trim() || null
+  if (resolveStorageBackend() === "s3") return null
+  const blobToken = process.env.ARTIFACT_BLOB_READ_WRITE_TOKEN?.trim()
+  if (blobToken) return blobToken
+  // Self-hosted local-disk deployments have no Blob token and no explicit secret; AUTH_SECRET is always set there.
+  return shouldUseLocalStorage() ? process.env.AUTH_SECRET?.trim() || null : null
 }

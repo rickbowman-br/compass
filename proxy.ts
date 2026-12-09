@@ -96,7 +96,7 @@ export const config = {
     // Every route under /api/workspace-import/ only exports POST and enforces
     // resolveOrgAdmin() + auth() directly, so excluding it avoids both truncation
     // and double-buffering large bundles in memory without weakening auth.
-    "/((?!_next/static|_next/image|favicon.ico|api/workspace-import/).*)",
+    "/((?!_next/static|_next/image|favicon.ico|api/workspace-import/|api/storage/local-upload).*)",
     // The preview host must also see /_next/static, /favicon.ico etc.: a framed v0
     // app requests them root-relative and they are recovered from the Referer.
     { source: "/:path*", has: [{ type: "host", value: "v0-preview\\..+" }] },

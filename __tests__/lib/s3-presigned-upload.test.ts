@@ -114,6 +114,7 @@ describe("createDirectUpload", () => {
 
   it("Vercel Blob (default) still returns exactly { clientToken }", async () => {
     vi.stubEnv("COMPASS_STORAGE_BACKEND", "")
+    vi.stubEnv("VERCEL", "1") // a Blob deployment; without it DATABASE_URL (set in CI) selects local disk
     vi.stubEnv("ARTIFACT_BLOB_READ_WRITE_TOKEN", "vercel_blob_rw_fixture_test")
     const result = await createDirectUpload({ ...base, store: "private", pathname: `docs/${WS}/images/${UUID}.png` })
     expect(Object.keys(result)).toEqual(["clientToken"])
@@ -135,6 +136,7 @@ describe("who can sign receipts and whether direct upload is available", () => {
 
   it("on Blob (default) the receipt secret falls back to the store token exactly as before", () => {
     vi.stubEnv("COMPASS_STORAGE_BACKEND", "")
+    vi.stubEnv("VERCEL", "1")
     vi.stubEnv("ARTIFACT_UPLOAD_RECEIPT_SECRET", "")
     vi.stubEnv("ARTIFACT_BLOB_READ_WRITE_TOKEN", "vercel_blob_rw_fixture_test")
     expect(privateUploadReceiptSecret()).toBe("vercel_blob_rw_fixture_test")

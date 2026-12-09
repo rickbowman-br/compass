@@ -23,6 +23,7 @@ const storage = {
 beforeEach(() => {
   vi.clearAllMocks()
   vi.unstubAllEnvs()
+  vi.stubEnv("VERCEL", "1") // Blob deployment; DATABASE_URL alone (CI) would select local disk
 })
 
 describe("Docs image storage", () => {

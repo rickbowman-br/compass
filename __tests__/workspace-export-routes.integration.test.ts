@@ -149,6 +149,8 @@ describe.skipIf(!databaseUrl)("workspace export/import routes", () => {
 
   it("upload receipts are signed, scoped to org and user, and expire", async () => {
     process.env.ARTIFACT_BLOB_READ_WRITE_TOKEN = "vercel_blob_rw_test_secret"
+    const priorVercel = process.env.VERCEL
+    process.env.VERCEL = "1" // a Blob deployment; local disk never uses direct bundle upload
     const prepared = await prepareBundleUpload({ organizationId: "org-1", userId: "user-1", fileSize: 10 }, 1_000)
     expect(prepared.pathname).toBe(`workspace-import-staging/org-1/${prepared.uploadId}.zip`)
     expect(verifyBundleReceipt(prepared.receipt, "org-1", "user-1", 2_000).fileSize).toBe(10)
@@ -157,5 +159,7 @@ describe.skipIf(!databaseUrl)("workspace export/import routes", () => {
     expect(() => verifyBundleReceipt(prepared.receipt + "x", "org-1", "user-1", 2_000)).toThrow(/Invalid/)
     expect(() => verifyBundleReceipt(prepared.receipt, "org-1", "user-1", 1_000 + 31 * 60 * 1000)).toThrow(/expired/)
     delete process.env.ARTIFACT_BLOB_READ_WRITE_TOKEN
+    if (priorVercel === undefined) delete process.env.VERCEL
+    else process.env.VERCEL = priorVercel
   })
 })

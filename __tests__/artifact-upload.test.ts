@@ -11,7 +11,7 @@ const prisma = {
 const generateClientToken = vi.fn()
 
 vi.mock("@/lib/db", () => ({ default: () => prisma }))
-vi.mock("@/lib/artifact-storage", () => ({ getArtifactStorage: () => storage }))
+vi.mock("@/lib/artifact-storage", () => ({ getArtifactStorage: () => storage, shouldUseLocalStorage: () => false }))
 vi.mock("@vercel/blob/client", () => ({ generateClientTokenFromReadWriteToken: (...args: unknown[]) => generateClientToken(...args) }))
 
 import { createArtifact, prepareArtifactUploadTool, updateArtifact } from "@/lib/artifact-tool-handlers"

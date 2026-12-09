@@ -4,6 +4,8 @@ import { resolveStorageBackend } from "@/lib/storage/config"
 import { privateUploadReceiptSecret } from "@/lib/storage/receipt-secrets"
 import type { PresignedUploadTarget } from "@/lib/storage/direct-upload-client"
 import { createPresignedUpload } from "@/lib/storage/s3"
+import { shouldUseLocalStorage } from "@/lib/artifact-storage"
+import { createLocalUploadTarget, localUploadConfigured } from "@/lib/storage/local-upload"
 
 /**
  * Server side of a browser (or agent) direct-to-store upload: the app hands out a
@@ -31,6 +33,7 @@ function privateStoreToken(): string | null {
 /** Whether a private-store direct upload can be issued at all (no local-disk fallback is considered here). */
 export function privateDirectUploadConfigured(): boolean {
   if (resolveStorageBackend() === "s3") return Boolean(process.env.COMPASS_S3_BUCKET?.trim() && privateUploadReceiptSecret())
+  if (shouldUseLocalStorage()) return localUploadConfigured()
   return privateStoreToken() !== null
 }
 
@@ -79,6 +82,13 @@ export async function createDirectUpload(request: DirectUploadRequest): Promise<
       expiresInSeconds: request.ttlSeconds,
     })
     return { clientToken: "", upload, backend: "s3", ...(url ? { url } : {}) }
+  }
+  // Self-hosted with no Blob store: the app itself accepts the PUT and writes to local disk (same target shape as S3).
+  if (request.store === "private" && shouldUseLocalStorage()) {
+    const contentType = request.allowedContentTypes[0]
+    if (!contentType) throw new Error("A local upload needs a content type")
+    const upload = createLocalUploadTarget({ pathname: request.pathname, contentType, fileSize: request.maxBytes, expiresAt: request.validUntil })
+    return { clientToken: "", upload, backend: "s3" }
   }
   return { clientToken: await createDirectUploadToken(request) }
 }
