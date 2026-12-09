@@ -1,25 +1,58 @@
 "use client"
 
-import { ExternalLink, GitBranch } from "lucide-react"
+import Link from "next/link"
+import { ArrowUpRight, ExternalLink, GitBranch, MessageSquare } from "lucide-react"
 
 import { Section, Field, PanelSkeleton, PanelError, PanelContainer } from "./panel-parts"
 import { usePullRequest } from "@/components/github/use-pull-request"
 import { PR_CHECKS_DOT, PR_CHECKS_LABEL, PR_STATE_LABEL, PullRequestStateIcon } from "@/components/github/pull-request-state"
 import { MarkdownContent } from "@/components/markdown-content"
+import { useLabels } from "@/components/thinking-model/thinking-model-provider"
 import { buttonVariants } from "@/components/ui/button"
 import { parsePullRequestPanelId } from "@/lib/github-pull-request-links"
+import type { WorkspacePrCompassLink, WorkspacePrLinkType } from "@/lib/github/workspace-pr-types"
 import { cn } from "@/lib/utils"
 
 /**
- * Sidebar for a GitHub pull request, opened from the PR chip in the agent transcript (?detail=pullRequest:owner/repo/123).
- * Read-only: it shows state, checks and the description, and links out to GitHub for anything else.
+ * Sidebar for a GitHub pull request, opened from the PR chip in the agent transcript (?detail=pullRequest:owner/repo/123)
+ * or the Home Pull Requests & Merges widget (SOL-186 / RM-23).
+ * Read-only: it shows state, checks, Compass Loop links and the description, and links out to Compass or GitHub.
  */
-export function PullRequestPanel({ id, orgSlug, workspaceSlug }: { id: string; orgSlug: string; workspaceSlug: string }) {
+export function PullRequestPanel({
+  id,
+  orgSlug,
+  workspaceSlug,
+  initialLinks,
+}: {
+  id: string
+  orgSlug: string
+  workspaceSlug: string
+  initialLinks?: readonly WorkspacePrCompassLink[]
+}) {
+  const labels = useLabels()
   const ref = parsePullRequestPanelId(id)
   const { summary, settled } = usePullRequest(orgSlug, workspaceSlug, ref)
 
   if (!ref || (settled && !summary)) return <PanelError label="pull request" />
   if (!summary) return <PanelSkeleton />
+
+  const compassLinks = summary.compassLinks && summary.compassLinks.length > 0 ? summary.compassLinks : (initialLinks ?? [])
+  const linkKindLabel = (type: WorkspacePrLinkType): string => {
+    switch (type) {
+      case "AGENT_THREAD":
+        return "Thread"
+      case "TASK":
+        return "Task"
+      case "ROADMAP_ITEM":
+        return "Roadmap"
+      case "SOLUTION":
+        return labels.solution.singular
+      case "OPPORTUNITY":
+        return labels.opportunity.singular
+      case "FEEDBACK_ITEM":
+        return "Feedback"
+    }
+  }
 
   return (
     <PanelContainer>
@@ -42,6 +75,30 @@ export function PullRequestPanel({ id, orgSlug, workspaceSlug }: { id: string; o
           <ExternalLink aria-hidden /> Open on GitHub
         </a>
       </div>
+
+      {compassLinks.length > 0 && (
+        <Section label="Linked in Compass" count={compassLinks.length}>
+          <ul className="flex flex-col gap-1.5" data-testid="pr-panel-compass-links">
+            {compassLinks.map((link) => (
+              <li key={`${link.type}:${link.id}`}>
+                <Link
+                  href={link.href}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-border-default bg-surface-inset/60 px-2.5 py-1.5 text-xs transition-colors hover:bg-surface-interactive"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-surface-panel px-1.5 py-0.5 font-mono text-[11px] font-medium text-text-secondary">
+                      {link.type === "AGENT_THREAD" ? <MessageSquare className="size-3" aria-hidden="true" /> : null}
+                      {link.displayId ?? linkKindLabel(link.type)}
+                    </span>
+                    <span className="min-w-0 truncate text-text-primary">{link.title}</span>
+                  </span>
+                  <ArrowUpRight className="size-3.5 shrink-0 text-text-subtle" aria-hidden="true" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
 
       <div className="flex flex-col gap-3">
         {summary.author && <Field label="Author">{summary.author}</Field>}

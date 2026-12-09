@@ -1,5 +1,6 @@
 import { mintRepoInstallationToken, githubAppConfigured } from "@/lib/github-app-token"
 import { pullRequestUrl, type PullRequestRef } from "@/lib/github-pull-request-links"
+import type { WorkspacePrCompassLink } from "@/lib/github/workspace-pr-types"
 
 export type PullRequestState = "open" | "draft" | "merged" | "closed"
 export type PullRequestChecks = "passing" | "failing" | "pending" | "none" | "unknown"
@@ -25,6 +26,8 @@ export type PullRequestSummary = {
   checks: PullRequestChecks
   failingChecks: string[]
   updatedAt: string | null
+  /** Workspace-verified Compass Loop links resolved by `/api/panels/github-pr` (optional for backward compatibility). */
+  compassLinks?: WorkspacePrCompassLink[]
 }
 
 export const PR_READ_PERMISSIONS = ["pull_requests:read", "checks:read", "statuses:read", "metadata:read"] as const

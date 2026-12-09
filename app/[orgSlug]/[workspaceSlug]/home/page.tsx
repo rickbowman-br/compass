@@ -9,6 +9,8 @@ import { HubSearch } from "@/components/portal-home/templates/hub-search"
 import { listPublishedDocs } from "@/lib/portal-docs/service"
 import { popularSearchTerms } from "@/lib/portal-docs/format"
 import { loadHomeLayout, loadPublishedHome } from "@/lib/portal-home/service"
+import { readWorkspaceAgentRepos } from "@/lib/agent-github-repos"
+import { PullRequestsHomeCard } from "@/components/github/pull-requests-home-card"
 
 export const metadata = {
   title: "Home",
@@ -53,19 +55,34 @@ export default async function TeamHomePage({ params }: TeamHomePageProps) {
   }
   const defaults = buildDefaultWidgets({ workspaceName: workspace.name, orgSlug, workspaceSlug, roadmapPublic, feedbackEnabled })
 
-  const { widgets: published, template } = await loadPublishedHome(prisma, workspace.id)
+  const [{ widgets: published, template }, configuredRepos] = await Promise.all([
+    loadPublishedHome(prisma, workspace.id),
+    readWorkspaceAgentRepos(prisma, workspace.id),
+  ])
   const baseline = published ?? defaults
   const home = await resolveHomeForTeam(resolveContext, baseline)
+  const hasPullRequestsWidget = home.widgets.some((widget) => widget.type === "pull_requests")
+  const showDefaultPullRequestsCard = configuredRepos.length > 0 && !hasPullRequestsWidget
   // Docs hub: the same search-first box the customer portal shows, filtering the docs widget on this page.
   const hubSearch =
     template === "docs_hub" && home.widgets.some((widget) => widget.type === "docs")
       ? popularSearchTerms((await listPublishedDocs(prisma, workspace.id, { limit: 6 })).map((doc) => doc.title))
       : null
   const board =
-    home.widgets.length > 0 ? (
+    home.widgets.length > 0 || showDefaultPullRequestsCard ? (
       <div className="flex flex-col gap-6">
+        {showDefaultPullRequestsCard ? (
+          <PullRequestsHomeCard
+            orgSlug={orgSlug}
+            workspaceSlug={workspaceSlug}
+            configuredRepos={configuredRepos}
+            settingsHref={`/${orgSlug}/${workspaceSlug}/settings`}
+          />
+        ) : null}
         {hubSearch ? <HubSearch tone="light" suggestions={hubSearch} /> : null}
-        <PortalHomeBoard widgets={home.widgets} resolved={home.resolved} template={template} />
+        {home.widgets.length > 0 ? (
+          <PortalHomeBoard widgets={home.widgets} resolved={home.resolved} template={template} />
+        ) : null}
       </div>
     ) : (
       <EmptyHome>Nothing on the team home yet.</EmptyHome>

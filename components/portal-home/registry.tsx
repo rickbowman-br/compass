@@ -11,6 +11,7 @@ import { RichTextForm, RichTextRenderer } from "./widgets/rich-text"
 import { DocsForm, DocsRenderer } from "./widgets/docs"
 import { ArtifactGalleryForm, ArtifactGalleryRenderer } from "./widgets/artifact-gallery"
 import { OkrSummaryForm, OkrSummaryRenderer } from "./widgets/okr-summary"
+import { PullRequestsWidgetForm, PullRequestsWidgetRenderer } from "./widgets/pull-requests"
 
 /**
  * The UI half of the widget registry (the data half is lib/portal-home/schema.ts
@@ -40,6 +41,8 @@ export function renderWidgetBody(widget: PortalHomeWidget, resolution: Extract<W
       return data.type === "artifact_gallery" ? <ArtifactGalleryRenderer config={widget.config} data={data} /> : null
     case "okr_summary":
       return data.type === "okr_summary" ? <OkrSummaryRenderer config={widget.config} data={data} /> : null
+    case "pull_requests":
+      return data.type === "pull_requests" ? <PullRequestsWidgetRenderer config={widget.config} data={data} /> : null
   }
 }
 
@@ -64,5 +67,7 @@ export function renderWidgetForm(widget: PortalHomeWidget, onChange: (widget: Po
       return <ArtifactGalleryForm config={widget.config} options={options} onChange={(config) => onChange({ ...widget, config })} />
     case "okr_summary":
       return <OkrSummaryForm config={widget.config} options={options} onChange={(config) => onChange({ ...widget, config })} />
+    case "pull_requests":
+      return <PullRequestsWidgetForm config={widget.config} options={options} onChange={(config) => onChange({ ...widget, config })} />
   }
 }

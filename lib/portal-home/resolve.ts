@@ -9,6 +9,7 @@ import { resolveFeedbackCta } from "./resolvers/feedback-cta"
 import { resolveDocs } from "./resolvers/docs"
 import { resolveArtifactGallery } from "./resolvers/artifact-gallery"
 import { resolveOkrSummary } from "./resolvers/okr-summary"
+import { resolvePullRequests } from "./resolvers/pull-requests"
 
 async function resolveWidget(ctx: ResolveContext, widget: PortalHomeWidget): Promise<WidgetResolution> {
   switch (widget.type) {
@@ -32,6 +33,8 @@ async function resolveWidget(ctx: ResolveContext, widget: PortalHomeWidget): Pro
       return resolveArtifactGallery(ctx, widget.config)
     case "okr_summary":
       return resolveOkrSummary(ctx, widget.config)
+    case "pull_requests":
+      return resolvePullRequests(ctx)
   }
 }
 

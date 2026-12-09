@@ -97,6 +97,7 @@ export const CONVERTED_FILES = [
   "components/panels/solution-panel.tsx",
   "components/panels/assumption-panel.tsx",
   "components/panels/feedback-panel.tsx",
+  "components/panels/pull-request-panel.tsx",
   "components/analytics/measurements-panel.tsx",
   "components/card-sort/card-sort-new-entries.tsx",
   "components/card-sort/new-round-form.tsx",
@@ -146,6 +147,7 @@ export const ENTITY_SCREENS = {
     "components/discovery/scoring-panel.tsx",
     "components/panels/solution-panel.tsx",
     "components/panels/feedback-panel.tsx",
+    "components/panels/pull-request-panel.tsx",
     "components/panels/discovery-rail-panel.tsx",
     "components/feedback/feedback-action-cell.tsx",
     "components/mobile-header.tsx",
@@ -188,6 +190,7 @@ export const ENTITY_SCREENS = {
   ],
   solution: [
     "components/panels/solution-panel.tsx",
+    "components/panels/pull-request-panel.tsx",
     "components/panels/assumption-panel.tsx",
     "components/panels/linked-solutions-section.tsx",
     "components/discovery/add-solution-form.tsx",

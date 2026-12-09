@@ -5,6 +5,7 @@ import getPrisma from "@/lib/db"
 import { readWorkspaceAgentRepos } from "@/lib/agent-github-repos"
 import { parsePullRequestPanelId } from "@/lib/github-pull-request-links"
 import { fetchPullRequestSummary } from "@/lib/github-pull-request-summary"
+import { resolvePullRequestCompassLinks } from "@/lib/github/workspace-pr-index"
 
 /**
  * Data source for the PR chip and sidebar. GET /api/panels/github-pr?orgSlug=&workspaceSlug=&id=<owner>/<repo>/<number>
@@ -28,7 +29,8 @@ export async function GET(req: Request) {
   const workspace = await getWorkspace(orgSlug, workspaceSlug, session.user.id)
   if (!workspace) return NextResponse.json({ error: "Not found" }, { status: 404 })
 
-  const approved = await readWorkspaceAgentRepos(getPrisma(), workspace.id)
+  const prisma = getPrisma()
+  const approved = await readWorkspaceAgentRepos(prisma, workspace.id)
   const wanted = (ref.owner + "/" + ref.repo).toLowerCase()
   if (!approved.some((r) => r.toLowerCase() === wanted)) return NextResponse.json({ error: "Not found" }, { status: 404 })
 
@@ -37,5 +39,17 @@ export async function GET(req: Request) {
     if (result.reason === "not_found") return NextResponse.json({ error: "Not found" }, { status: 404 })
     return NextResponse.json({ error: result.reason }, { status: result.reason === "not_configured" ? 503 : 502 })
   }
-  return NextResponse.json(result.summary)
+
+  const compassLinks = await resolvePullRequestCompassLinks({
+    prisma,
+    workspaceId: workspace.id,
+    orgSlug,
+    workspaceSlug,
+    ref,
+    title: result.summary.title,
+    body: result.summary.body,
+    headRef: result.summary.headRef,
+  }).catch(() => [])
+
+  return NextResponse.json({ ...result.summary, compassLinks })
 }

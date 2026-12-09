@@ -77,6 +77,7 @@ export type ResolvedWidgetData =
   | { type: "docs"; docs: DocCardItem[] }
   | { type: "artifact_gallery"; artifacts: ArtifactCardItem[]; galleryHref: string }
   | { type: "okr_summary"; cycleTitle: string | null; objectives: OkrObjectiveItem[]; okrsHref: string }
+  | { type: "pull_requests"; orgSlug: string; workspaceSlug: string; configuredRepos: string[]; settingsHref: string }
   | { type: "roadmap_spotlight"; items: SpotlightItem[]; auto: boolean; roadmapHref: string }
   | { type: "recent_updates"; items: UpdateItem[]; roadmapHref: string }
   | { type: "feedback_cta"; feedbackHref: string; topIdeas: TopIdea[] }

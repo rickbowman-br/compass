@@ -8,6 +8,7 @@ import { richTextConfig, richTextDefinition } from "./widgets/rich-text"
 import { docsConfig, docsDefinition } from "./widgets/docs"
 import { artifactGalleryConfig, artifactGalleryDefinition } from "./widgets/artifact-gallery"
 import { okrSummaryConfig, okrSummaryDefinition } from "./widgets/okr-summary"
+import { pullRequestsConfig, pullRequestsDefinition } from "./widgets/pull-requests"
 import { DEFAULT_PORTAL_TEMPLATE, type PortalTemplate } from "./templates"
 
 /**
@@ -52,6 +53,7 @@ export const widgetSchema = z.discriminatedUnion("type", [
   z.object({ ...base, type: z.literal("docs"), config: docsConfig }),
   z.object({ ...base, type: z.literal("artifact_gallery"), visibility: teamVisibility, config: artifactGalleryConfig }),
   z.object({ ...base, type: z.literal("okr_summary"), visibility: teamVisibility, config: okrSummaryConfig }),
+  z.object({ ...base, type: z.literal("pull_requests"), visibility: teamVisibility, config: pullRequestsConfig }),
 ])
 export type PortalHomeWidget = z.infer<typeof widgetSchema>
 export type WidgetType = PortalHomeWidget["type"]
@@ -72,12 +74,13 @@ export const WIDGET_DEFINITIONS = {
   docs: docsDefinition,
   artifact_gallery: artifactGalleryDefinition,
   okr_summary: okrSummaryDefinition,
+  pull_requests: pullRequestsDefinition,
 } as const
 
 export const WIDGET_TYPES = Object.keys(WIDGET_DEFINITIONS) as WidgetType[]
 
 export function isTeamOnlyWidgetType(type: WidgetType): boolean {
-  return type === "artifact_gallery" || type === "okr_summary"
+  return type === "artifact_gallery" || type === "okr_summary" || type === "pull_requests"
 }
 
 export function newWidgetId(): string {

@@ -52,10 +52,34 @@ describe("artifact gallery and OKR widgets", () => {
     expect(prisma.oKRCycle.findFirst).not.toHaveBeenCalled()
   })
 
-  it.each(["artifact_gallery", "okr_summary"] as const)("always treats %s as team-only, including stored drafts", (type) => {
+  it.each(["artifact_gallery", "okr_summary", "pull_requests"] as const)("always treats %s as team-only, including stored drafts", (type) => {
     const widget = createWidget(type, 0)
     expect(widget.visibility).toBe("team")
     expect(widgetSchema.parse({ ...widget, visibility: "everyone" }).visibility).toBe("team")
+  })
+
+  it("pull_requests widget never resolves for customers and resolves team repos for team home", async () => {
+    const prisma = {
+      ...fakePrisma(),
+      workspace: { findUnique: vi.fn(async () => ({ agentGithubRepos: JSON.stringify(["rbcodelabs/compass"]) })) },
+    }
+    const prWidget = createWidget("pull_requests", 0)
+    const customerHome = await resolveHomeForCustomer(ctx(prisma), [{ ...prWidget, visibility: "everyone" }], { signedIn: true })
+    expect(customerHome.widgets).toEqual([])
+    expect(prisma.workspace.findUnique).not.toHaveBeenCalled()
+
+    const teamHome = await resolveHomeForTeam(ctx(prisma), [prWidget])
+    expect(teamHome.widgets).toHaveLength(1)
+    expect(teamHome.resolved[prWidget.id]).toEqual({
+      available: true,
+      data: {
+        type: "pull_requests",
+        orgSlug: "acme",
+        workspaceSlug: "main",
+        configuredRepos: ["rbcodelabs/compass"],
+        settingsHref: "/acme/main/settings",
+      },
+    })
   })
 
   it("uses shared progress math and keeps legacy key results without a workspace", async () => {

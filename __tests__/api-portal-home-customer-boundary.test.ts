@@ -115,9 +115,9 @@ describe("internal pickers (artifact gallery / OKR widgets)", () => {
 
   it("the customer resolve route returns neither widget, even when both are visible to everyone", async () => {
     const { POST } = await import("@/app/api/portal-home/[orgSlug]/[workspaceSlug]/resolve/route")
-    const widgets = [createWidget("artifact_gallery", 0), createWidget("okr_summary", 1)]
+    const widgets = [createWidget("artifact_gallery", 0), createWidget("okr_summary", 1), createWidget("pull_requests", 2)]
       .map((widget) => ({ ...widget, visibility: "everyone" }))
-    const publicWidget = createWidget("announcement", 2)
+    const publicWidget = createWidget("announcement", 3)
     const response = await POST(post({ widgets: [...widgets, publicWidget], audience: "customer", signedIn: true }), route)
     expect(response.status).toBe(200)
     const body = (await response.json()) as { widgets: unknown[]; resolved: Record<string, unknown> }
