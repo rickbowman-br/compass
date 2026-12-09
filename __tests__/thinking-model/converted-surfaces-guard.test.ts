@@ -115,8 +115,8 @@ describe("converted surfaces carry no raw entity copy (tripwire)", () => {
     for (const file of CONVERTED_FILES) expect(existsSync(path.join(ROOT, file)), file).toBe(true)
   })
 
-  it("RESERVED_SECTION_NAMES covers every static label in the sidebar and bottom nav", () => {
-    const labels = ["components/sidebar.tsx", "components/bottom-nav.tsx"].flatMap((file) =>
+  it("RESERVED_SECTION_NAMES covers every static label in the sidebar and mobile nav", () => {
+    const labels = ["components/sidebar.tsx", "components/mobile-nav-sheet.tsx"].flatMap((file) =>
       [...read(file).matchAll(/label:\s*"([^"]+)"/g)].map((m) => m[1]),
     )
     expect(labels.length).toBeGreaterThan(8)

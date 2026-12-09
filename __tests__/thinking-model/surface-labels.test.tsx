@@ -89,7 +89,7 @@ import { MeasurementsPanel } from "@/components/analytics/measurements-panel"
 import { SolutionPanel } from "@/components/panels/solution-panel"
 import { AssumptionPanel } from "@/components/panels/assumption-panel"
 import { FeedbackPanel } from "@/components/panels/feedback-panel"
-import { BottomNav } from "@/components/bottom-nav"
+import { MobileNavSheet } from "@/components/mobile-nav-sheet"
 import { AddObjectiveForm } from "@/components/okrs/add-objective-form"
 import { AddKeyResultForm } from "@/components/okrs/add-key-result-form"
 import { CreateCycleForm } from "@/components/okrs/create-cycle-form"
@@ -310,7 +310,7 @@ const noLinks = { OPPORTUNITY: [], SOLUTION: [], ROADMAP_ITEM: [], OBJECTIVE: []
 
 /** Surfaces converted earlier (Phase 3B/3C/4B/4C-1), now also under overrides of Opportunity, Solution and Cycle. */
 const EARLIER: Surface[] = [
-  { name: "bottom-nav", ui: () => <BottomNav {...common} />, custom: [] },
+  { name: "mobile-nav-sheet", ui: () => <MobileNavSheet open onOpenChange={() => {}} workspaceName="Alpha" {...common} />, custom: [] },
   { name: "add-objective", ui: () => <AddObjectiveForm cycleId="c1" {...common} />, interact: click(/add /i), custom: ["Add Aim"] },
   { name: "add-key-result", ui: () => <AddKeyResultForm objectiveId="o1" objectiveTitle="Grow" {...common} />, interact: click(/add /i), custom: ["Add Signal", "Signal"] },
   { name: "create-cycle open", ui: () => <CreateCycleForm workspaceId="w1" {...common} />, interact: click(/new /i), custom: ["New OKR Sprint", "Create sprint"] },

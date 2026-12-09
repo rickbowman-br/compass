@@ -69,7 +69,7 @@ export function NotificationBellIconButton({ orgSlug, workspaceSlug, initialCoun
   )
 }
 
-/** Mobile header button, styled like its Docs and Account neighbours. */
+/** Mobile header button — compact icon matching the Option C header actions. */
 export function NotificationBellHeaderLink({ orgSlug, workspaceSlug, initialCount, initialOverflow }: BellProps) {
   const pathname = usePathname()
   const router = useRouter()
@@ -88,18 +88,17 @@ export function NotificationBellHeaderLink({ orgSlug, workspaceSlug, initialCoun
       href={href}
       aria-label={labelFor(count, overflow)}
       className={cn(
-        "relative flex h-10 w-14 flex-col items-center justify-center gap-0.5 rounded-lg transition-colors",
+        "relative flex size-8 items-center justify-center rounded-lg transition-colors",
         pathname.startsWith(href) ? "bg-primary/10 text-primary" : "text-text-subtle hover:bg-sidebar-accent hover:text-sidebar-foreground"
       )}
       data-slot="notification-bell"
     >
-      <Bell className="h-3.5 w-3.5" aria-hidden="true" />
-      <span className="text-[10px] font-medium leading-none">Inbox</span>
+      <Bell className="size-4" aria-hidden="true" />
       {count > 0 && (
         <span
           aria-hidden="true"
           data-testid="notification-count"
-          className="absolute right-2 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-none text-primary-foreground tabular-nums"
+          className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-none text-primary-foreground tabular-nums ring-2 ring-sidebar"
         >
           {formatUnread(count, overflow)}
         </span>

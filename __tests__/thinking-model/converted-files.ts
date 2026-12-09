@@ -24,7 +24,7 @@ export const CONVERTED_FILES = [
   "components/notifications/notification-inbox.tsx",
   // Custom field inheritance rules (TASK-101): label-driven from the start, no CLASSIC baseline.
   "components/custom-fields/inheritance-rules-panel.tsx",
-  "components/bottom-nav.tsx",
+  "components/mobile-nav-sheet.tsx",
   "app/[orgSlug]/[workspaceSlug]/okrs/page.tsx",
   "app/[orgSlug]/[workspaceSlug]/okrs/[cycleId]/page.tsx",
   "components/okrs/add-key-result-form.tsx",
@@ -149,6 +149,7 @@ export const ENTITY_SCREENS = {
     "components/panels/discovery-rail-panel.tsx",
     "components/feedback/feedback-action-cell.tsx",
     "components/mobile-header.tsx",
+    "components/mobile-nav-sheet.tsx",
     "components/workspace-search-palette.tsx",
     "components/decisions/new-decision-form.tsx",
     "components/card-sort/card-sort-new-entries.tsx",
@@ -170,7 +171,7 @@ export const ENTITY_SCREENS = {
   // Canvas Doc "Build tree" tool: label-driven from the start (no CLASSIC baseline: it is new).
   "components/docs/canvas/canvas-doc-editor.tsx",
   "components/docs/canvas/canvas-tree-dialog.tsx",
-    "components/bottom-nav.tsx",
+    "components/mobile-nav-sheet.tsx",
     "components/squads/manage-squads-panel.tsx",
     "app/[orgSlug]/[workspaceSlug]/okrs/page.tsx",
     "app/[orgSlug]/[workspaceSlug]/discovery/page.tsx",

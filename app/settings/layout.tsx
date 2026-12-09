@@ -4,7 +4,6 @@ import { redirect } from "next/navigation";
 import { isPlatformAdminSession } from "@/lib/platform-admin";
 import { getUserWorkspaces } from "@/lib/workspace";
 import { Sidebar } from "@/components/sidebar";
-import { BottomNav } from "@/components/bottom-nav";
 import { MobileHeader } from "@/components/mobile-header";
 import { PanelProvider } from "@/components/panels/panel-context";
 import { PanelShell } from "@/components/panels/panel-shell";
@@ -26,10 +25,10 @@ interface SettingsLayoutProps {
  * Unlike workspace-scoped authenticated routes,
  * this one has no org or workspace segment in its URL, so with no
  * layout.tsx of its own it fell through to the bare root `app/layout.tsx`
- * and rendered with no Sidebar/BottomNav/MobileHeader chrome at all
+ * and rendered with no Sidebar/MobileHeader chrome at all
  * (Compass feedback 4cb7d709-c580-44db-ac4b-e2edd1d4c9ed).
  *
- * Reuses the same Sidebar/BottomNav/MobileHeader chrome as the
+ * Reuses the same Sidebar/MobileHeader chrome as the
  * `[orgSlug]/settings` layout, anchored on the caller's first workspace
  * membership *overall* (across all orgs, not scoped to one) purely for
  * nav-link targets — this page itself renders account-wide data, not
@@ -91,13 +90,17 @@ export default async function SettingsLayout({ children }: SettingsLayoutProps) 
         userName={session.user.name ?? session.user.email ?? ""}
         userEmail={session.user.email ?? ""}
         userImage={session.user.image ?? undefined}
+        workspaces={workspaces}
+        isOrgAdmin={isOrgAdmin}
         isPlatformAdmin={isPlatformAdmin}
+        showOrgRoadmap={workspaces.filter((w) => w.orgSlug === anchorWorkspace.orgSlug).length > 1}
+        researchCaptureEnabled={researchCaptureEnabled}
       />
 
       <TooltipProvider>
         <SidebarProvider
           defaultOpen={sidebarDefaultOpen}
-          className="h-[calc(100dvh-3.5rem)] min-h-0 overflow-hidden md:h-screen"
+          className="h-[calc(100dvh-3rem)] min-h-0 overflow-hidden md:h-screen"
           style={{
             "--sidebar-width": "13.75rem",
             "--sidebar-width-icon": "3.5rem",
@@ -115,7 +118,7 @@ export default async function SettingsLayout({ children }: SettingsLayoutProps) 
             workspaces={workspaces}
           />
 
-          <SidebarInset className="min-w-0 overflow-y-auto bg-surface-app pb-16 md:pb-0">
+          <SidebarInset className="min-w-0 overflow-y-auto bg-surface-app pb-[env(safe-area-inset-bottom)] md:pb-0">
             <SettingsShell
               backHref="/dashboard"
               context={{
@@ -135,8 +138,6 @@ export default async function SettingsLayout({ children }: SettingsLayoutProps) 
           <PanelShell initialPin={initialPanelPin} />
         </SidebarProvider>
       </TooltipProvider>
-
-      <BottomNav orgSlug={anchorWorkspace.orgSlug} workspaceSlug={anchorWorkspace.slug} researchCaptureEnabled={researchCaptureEnabled} />
     </PanelProvider>
   );
 }

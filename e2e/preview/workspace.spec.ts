@@ -35,10 +35,17 @@ test("Light Dark and System persist, follow OS changes, and keep navigation and 
   await expect(page.locator("html")).toHaveClass(/\bdark\b/)
 
   const mobile = page.viewportSize()!.width < 768
+  if (mobile) {
+    await expect(page.getByTestId("mobile-nav-trigger")).toBeVisible()
+    await expect(page.getByRole("navigation", { name: "Main navigation", exact: true })).toBeHidden()
+    await page.getByTestId("mobile-nav-trigger").click()
+  }
   const navigation = page.getByRole("navigation", { name: mobile ? "Primary navigation" : "Main navigation", exact: true })
   await expect(navigation).toBeVisible()
-  await expect(page.getByRole("navigation", { name: mobile ? "Main navigation" : "Primary navigation", exact: true })).toBeHidden()
-  await navigation.getByRole("link", { name: "Discovery", exact: true }).click()
+  if (!mobile) {
+    await expect(page.getByTestId("mobile-nav-trigger")).toBeHidden()
+  }
+  await navigation.getByRole("link", { name: /Discovery|Opportunities/ }).click()
   await expect(page).toHaveURL(/\/discovery$/)
   await expect(page.locator("html")).toHaveClass(/\bdark\b/)
   await page.getByRole("button", { name: mobile ? "Account" : "Account menu", exact: true }).click()

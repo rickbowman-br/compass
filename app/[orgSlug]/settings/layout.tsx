@@ -6,7 +6,6 @@ import { isPlatformAdminEmail } from "@/lib/platform-admin";
 import { isOrgAdminRole } from "@/lib/roles";
 import getPrisma from "@/lib/db";
 import { Sidebar } from "@/components/sidebar";
-import { BottomNav } from "@/components/bottom-nav";
 import { MobileHeader } from "@/components/mobile-header";
 import { PanelProvider } from "@/components/panels/panel-context";
 import { PanelShell } from "@/components/panels/panel-shell";
@@ -29,7 +28,7 @@ interface OrgSettingsLayoutProps {
 /**
  * Layout for the org-level settings route (/{orgSlug}/settings) — the first
  * org-scoped (not workspace-scoped) route in the app. Reuses the same
- * Sidebar/BottomNav/MobileHeader chrome as workspace pages, anchored to the
+ * Sidebar/MobileHeader chrome as workspace pages, anchored to the
  * caller's remembered workspace in this org or their first membership here.
  * The workspace anchors nav links (Discovery, OKRs, etc.). This page renders
  * organization-wide data.
@@ -102,12 +101,17 @@ export default async function OrgSettingsLayout({
         userName={user.name ?? user.email ?? ""}
         userEmail={user.email ?? ""}
         userImage={user.image ?? undefined}
+        workspaces={workspaces}
+        isOrgAdmin
+        isPlatformAdmin={isPlatformAdminEmail(user.email)}
+        showOrgRoadmap={workspaces.filter((w) => w.orgSlug === orgSlug).length > 1}
+        researchCaptureEnabled={researchCaptureEnabled}
       />
 
       <TooltipProvider>
         <SidebarProvider
           defaultOpen={sidebarDefaultOpen}
-          className="h-[calc(100dvh-3.5rem)] min-h-0 overflow-hidden md:h-screen"
+          className="h-[calc(100dvh-3rem)] min-h-0 overflow-hidden md:h-screen"
           style={{
             "--sidebar-width": "13.75rem",
             "--sidebar-width-icon": "3.5rem",
@@ -125,7 +129,7 @@ export default async function OrgSettingsLayout({
             isOrgAdmin
           />
 
-          <SidebarInset className="min-w-0 overflow-y-auto bg-surface-app pb-16 md:pb-0">
+          <SidebarInset className="min-w-0 overflow-y-auto bg-surface-app pb-[env(safe-area-inset-bottom)] md:pb-0">
             <SettingsShell
               backHref={"/" + orgSlug + "/" + anchorWorkspace.slug}
               context={{
@@ -145,8 +149,6 @@ export default async function OrgSettingsLayout({
           <PanelShell initialPin={initialPanelPin} />
         </SidebarProvider>
       </TooltipProvider>
-
-      <BottomNav orgSlug={orgSlug} workspaceSlug={anchorWorkspace.slug} researchCaptureEnabled={researchCaptureEnabled} />
     </PanelProvider>
   );
 }

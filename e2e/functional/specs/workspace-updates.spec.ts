@@ -137,22 +137,16 @@ test.describe("Workspace Updates", () => {
         await page.setViewportSize(viewport);
         await page.goto(base);
         await expect(page).toHaveURL(new RegExp(`${base}/home$`));
-        const nav = page.getByRole("navigation", { name: size === "mobile" ? "Primary navigation" : "Main navigation" });
+        let nav = page.getByRole("navigation", { name: "Main navigation" });
+        if (size === "mobile") {
+          await page.getByTestId("mobile-nav-trigger").click();
+          nav = page.getByRole("navigation", { name: "Primary navigation" });
+          await expect(nav.getByRole("link", { name: "Conversations", exact: true })).toBeVisible();
+          await expect(nav.getByRole("link", { name: "Decisions", exact: true })).toBeVisible();
+        }
         await expect(nav.getByRole("link", { name: "Updates", exact: true })).toBeVisible();
         await nav.getByRole("link", { name: "Updates", exact: true }).click();
         await expect(page).toHaveURL(new RegExp(`${base}/updates$`));
-        if (size === "mobile") {
-          const decisions = nav.getByRole("link", { name: "Decisions", exact: true });
-          // BottomNav re-centres the active link (Updates) in an effect that runs on hydration, which
-          // can land after a one-shot scroll and reset scrollLeft to 0. Re-scroll on each poll attempt
-          // so the check converges once hydration has settled.
-          await expect.poll(async () => {
-            await decisions.scrollIntoViewIfNeeded();
-            const box = await decisions.boundingBox();
-            return box && box.x >= 0 ? box.x + box.width : Number.POSITIVE_INFINITY;
-          }).toBeLessThanOrEqual(viewport.width);
-          await nav.getByRole("link", { name: "Updates", exact: true }).scrollIntoViewIfNeeded();
-        }
         for (const theme of ["light", "dark"]) {
           await page.evaluate(value => localStorage.setItem("compass-theme", value), theme);
           await page.reload();

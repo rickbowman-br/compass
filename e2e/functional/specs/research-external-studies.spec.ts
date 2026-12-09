@@ -54,12 +54,13 @@ test.describe("Research — external studies", () => {
     await expect(page.getByRole("heading", { name: "Feedback", exact: true })).toBeVisible()
   })
 
-  test("shows both destinations in the mobile bottom navigation", async ({ page, base }) => {
+  test("shows both destinations in the mobile navigation sheet", async ({ page, base }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto(`${base}/capture`)
-    const bottomNav = page.getByRole("navigation", { name: "Primary navigation" })
-    await expect(bottomNav.getByRole("link", { name: "Feedback", exact: true })).toHaveAttribute("href", `${base}/feedback`)
-    const research = bottomNav.getByRole("link", { name: "Research", exact: true })
+    await page.getByTestId("mobile-nav-trigger").click()
+    const mobileNav = page.getByRole("navigation", { name: "Primary navigation" })
+    await expect(mobileNav.getByRole("link", { name: "Feedback", exact: true })).toHaveAttribute("href", `${base}/feedback`)
+    const research = mobileNav.getByRole("link", { name: "Research", exact: true })
     await expect(research).toHaveAttribute("href", `${base}/capture`)
     await expect(research).toHaveAttribute("aria-current", "page")
   })

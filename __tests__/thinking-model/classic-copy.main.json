@@ -6,10 +6,6 @@
       "OKRs",
       "okrs"
     ],
-    "components/bottom-nav.tsx": [
-      "OKRs",
-      "okrs"
-    ],
     "app/[orgSlug]/[workspaceSlug]/okrs/page.tsx": [
       "OKRs",
       "Track objectives and key results across cycles.",

@@ -170,13 +170,17 @@ test.describe("Workspace appearance", () => {
         .poll(() => page.evaluate(() => document.documentElement.dataset.theme))
         .toBe("dark");
 
-      const mobileNav = page.getByRole("navigation", { name: "Primary navigation" });
+      const mobileNavTrigger = page.getByTestId("mobile-nav-trigger");
       const desktopNav = page.getByRole("navigation", { name: "Main navigation" });
       if (viewport.mobileNavigation) {
-        await expect(mobileNav).toBeVisible();
+        await expect(mobileNavTrigger).toBeVisible();
+        await expect(page.getByTestId("mobile-header-conversations")).toBeVisible();
         await expect(desktopNav).toBeHidden();
+        await mobileNavTrigger.click();
+        await expect(page.getByRole("navigation", { name: "Primary navigation" })).toBeVisible();
+        await page.getByRole("button", { name: "Close navigation" }).click();
       } else {
-        await expect(mobileNav).toBeHidden();
+        await expect(mobileNavTrigger).toBeHidden();
         await expect(desktopNav).toBeVisible();
       }
 

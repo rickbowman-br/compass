@@ -93,8 +93,13 @@ for (const viewport of [{ name: "desktop", width: 1280, height: 800 }, { name: "
     await page.setViewportSize(viewport)
     await page.goto(`${base}/settings`)
     await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible()
-    await expect(page.getByRole("navigation", { name: viewport.name === "mobile" ? "Primary navigation" : "Main navigation", exact: true })).toBeVisible()
-    await expect(page.getByRole("navigation", { name: viewport.name === "mobile" ? "Main navigation" : "Primary navigation", exact: true })).toBeHidden()
+    if (viewport.name === "mobile") {
+      await expect(page.getByTestId("mobile-nav-trigger")).toBeVisible()
+      await expect(page.getByRole("navigation", { name: "Main navigation", exact: true })).toBeHidden()
+    } else {
+      await expect(page.getByRole("navigation", { name: "Main navigation", exact: true })).toBeVisible()
+      await expect(page.getByTestId("mobile-nav-trigger")).toBeHidden()
+    }
     const heading = page.getByRole("heading", { name: "Agent capability packs" })
     await heading.scrollIntoViewIfNeeded()
     await page.getByRole("button", { name: "Install Agentic PM pack" }).scrollIntoViewIfNeeded()

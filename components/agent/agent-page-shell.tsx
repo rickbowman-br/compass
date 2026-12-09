@@ -13,7 +13,10 @@ import { AgentBoard } from "@/components/agent/agent-board"
 import { ThreadLinkNavigationProvider } from "@/components/agent/markdown"
 import { cn } from "@/lib/utils"
 
-type ChatProps = Omit<Parameters<typeof AgentChat>[0], "listOpen" | "variant" | "reviewedIds" | "squads" | "teamOpenRequest">
+type ChatProps = Omit<
+  Parameters<typeof AgentChat>[0],
+  "listOpen" | "mobileListOpen" | "onMobileListOpenChange" | "variant" | "reviewedIds" | "squads" | "teamOpenRequest"
+>
 
 const ONE_YEAR = 60 * 60 * 24 * 365
 
@@ -56,6 +59,7 @@ export function AgentPageShell({
   routeSegment?: "agent" | "conversations"
 }) {
   const [listOpen, setListOpen] = useState(initialListOpen)
+  const [mobileListOpen, setMobileListOpen] = useState(false)
   const [view, setView] = useState<AgentView>(initialView)
   // The server-painted cards are only right for the first frame; any later mount of the board starts from a fetch.
   // Chats that passed the dwell this session. The server-rendered list is stale until a reload, so the list reads this.
@@ -159,18 +163,33 @@ export function AgentPageShell({
     // board makes. The chat supplies its own column padding.
     <WorkspacePage
       leading={
-        // Below md the list is hidden outright, so the toggle would do nothing. It also does nothing on the board.
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className={cn("hidden", view === "chat" && "md:inline-flex")}
-          onClick={toggleList}
-          aria-label={label}
-          aria-expanded={listOpen}
-          title={label}
-        >
-          {listOpen ? <PanelLeftClose className="size-4" aria-hidden="true" /> : <PanelLeftOpen className="size-4" aria-hidden="true" />}
-        </Button>
+        <>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className={cn("hidden", view === "chat" && "md:inline-flex")}
+            onClick={toggleList}
+            aria-label={label}
+            aria-expanded={listOpen}
+            title={label}
+          >
+            {listOpen ? <PanelLeftClose className="size-4" aria-hidden="true" /> : <PanelLeftOpen className="size-4" aria-hidden="true" />}
+          </Button>
+          {view === "chat" && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="md:hidden"
+              onClick={() => setMobileListOpen(true)}
+              aria-label="Show threads"
+              aria-expanded={mobileListOpen}
+              title="Show threads"
+              data-testid="mobile-threads-trigger"
+            >
+              <PanelLeftOpen className="size-4" aria-hidden="true" />
+            </Button>
+          )}
+        </>
       }
       title={title}
       actions={
@@ -214,6 +233,8 @@ export function AgentPageShell({
             basePath={basePath}
             routeSegment={routeSegment}
             listOpen={listOpen}
+            mobileListOpen={mobileListOpen}
+            onMobileListOpenChange={setMobileListOpen}
             reviewedIds={reviewedIds}
             squads={initialSquads}
             teamOpenRequest={teamOpenRequest}

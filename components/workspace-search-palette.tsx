@@ -6,6 +6,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Search, Sparkles, XIcon } from "lucide-react"
 
+import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { SidebarMenuButton } from "@/components/ui/sidebar"
 import { useAgentRailOptional } from "@/components/agent/agent-rail-context"
@@ -30,7 +31,16 @@ const SEARCH_QUERY_MAX = 100
 // Questions run longer than lookups; only the search request is capped.
 const ASK_INPUT_MAX = 500
 
-export function WorkspaceSearchPalette({ orgSlug, workspaceSlug }: { orgSlug: string; workspaceSlug: string }) {
+export function WorkspaceSearchPalette({
+  orgSlug,
+  workspaceSlug,
+  triggerVariant = "sidebar",
+}: {
+  orgSlug: string
+  workspaceSlug: string
+  triggerVariant?: "sidebar" | "icon"
+}) {
+  const isIconTrigger = triggerVariant === "icon"
   const router = useRouter()
   const labels = useLabels()
   // The API names its groups canonically; this screen shows the workspace's own words for the two it can rename.
@@ -96,6 +106,7 @@ export function WorkspaceSearchPalette({ orgSlug, workspaceSlug }: { orgSlug: st
   const openPaletteRef = useRef<(selectedText: string, context: SelectionContext | null) => void>(() => {})
 
   useEffect(() => {
+    if (isIconTrigger) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== "k" || (!event.metaKey && !event.ctrlKey) || event.altKey || event.shiftKey) return
       event.preventDefault()
@@ -111,7 +122,7 @@ export function WorkspaceSearchPalette({ orgSlug, workspaceSlug }: { orgSlug: st
     }
     document.addEventListener("keydown", onKeyDown)
     return () => document.removeEventListener("keydown", onKeyDown)
-  }, [])
+  }, [isIconTrigger])
 
   useEffect(() => {
     if (!open) return
@@ -210,9 +221,9 @@ export function WorkspaceSearchPalette({ orgSlug, workspaceSlug }: { orgSlug: st
 
   // Lets surfaces the page-level selection pill cannot see into (a sandboxed artifact preview) start an Ask.
   useEffect(() => {
-    if (!askAvailable) return
+    if (isIconTrigger || !askAvailable) return
     return registerAskHandler((text, context) => openPaletteRef.current(normalizeSelection(text), context))
-  }, [askAvailable])
+  }, [isIconTrigger, askAvailable])
 
   const openFindSimilar = (text: string) => {
     resetAskView()
@@ -359,18 +370,34 @@ export function WorkspaceSearchPalette({ orgSlug, workspaceSlug }: { orgSlug: st
 
   return (
     <>
-      <SidebarMenuButton
-        ref={triggerRef}
-        tooltip="Search"
-        className="h-9 rounded-lg text-text-secondary"
-        aria-label="Search workspace"
-        onClick={() => openPalette("", null)}
-      >
-        <Search className="text-text-subtle" aria-hidden="true" />
-        <span>Search</span>
-        <kbd className="ml-auto text-[10px] text-text-disabled group-data-[collapsible=icon]:hidden">⌘K</kbd>
-      </SidebarMenuButton>
-      <SelectionAskPill disabled={open || !askAvailable} slugs={{ orgSlug, workspaceSlug }} onAsk={(text, context) => openPalette(normalizeSelection(text), context)} onFindSimilar={openFindSimilar} />
+      {isIconTrigger ? (
+        <Button
+          ref={triggerRef}
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="size-8 rounded-lg text-text-subtle hover:bg-sidebar-accent hover:text-sidebar-foreground"
+          aria-label="Search workspace"
+          onClick={() => openPalette("", null)}
+        >
+          <Search className="size-4" aria-hidden="true" />
+        </Button>
+      ) : (
+        <SidebarMenuButton
+          ref={triggerRef}
+          tooltip="Search"
+          className="h-9 rounded-lg text-text-secondary"
+          aria-label="Search workspace"
+          onClick={() => openPalette("", null)}
+        >
+          <Search className="text-text-subtle" aria-hidden="true" />
+          <span>Search</span>
+          <kbd className="ml-auto text-[10px] text-text-disabled group-data-[collapsible=icon]:hidden">⌘K</kbd>
+        </SidebarMenuButton>
+      )}
+      {!isIconTrigger && (
+        <SelectionAskPill disabled={open || !askAvailable} slugs={{ orgSlug, workspaceSlug }} onAsk={(text, context) => openPalette(normalizeSelection(text), context)} onFindSimilar={openFindSimilar} />
+      )}
       <Dialog
         open={open}
         onOpenChange={(next, details) => {
@@ -392,7 +419,7 @@ export function WorkspaceSearchPalette({ orgSlug, workspaceSlug }: { orgSlug: st
           // This used to carry a local z-[70]/z-[80] pair, which is what
           // first broke the "nothing goes above 60" assumption that
           // select.tsx was written against.
-          className="top-[18vh] block max-h-[70vh] max-w-xl translate-y-0 overflow-hidden p-0"
+          className="top-[10vh] block max-h-[80dvh] w-[calc(100vw-1.5rem)] max-w-xl translate-y-0 overflow-hidden p-0 sm:top-[18vh] sm:max-h-[70vh]"
           initialFocus={inputRef}
           // Handing off to the rail focuses its composer; do not pull focus back.
           finalFocus={() => (skipFinalFocusRef.current ? false : triggerRef.current)}

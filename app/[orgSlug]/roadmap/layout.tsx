@@ -5,7 +5,6 @@ import { getUserWorkspaces } from "@/lib/workspace";
 import { getSessionUser } from "@/lib/session";
 import { resolveRoadmapViewActor } from "@/lib/roadmap-views/service";
 import { Sidebar } from "@/components/sidebar";
-import { BottomNav } from "@/components/bottom-nav";
 import { MobileHeader } from "@/components/mobile-header";
 import { PanelProvider } from "@/components/panels/panel-context";
 import { PanelShell } from "@/components/panels/panel-shell";
@@ -59,13 +58,16 @@ export default async function OrgRoadmapLayout({ children, params }: OrgRoadmapL
         userName={user.name ?? user.email ?? ""}
         userEmail={user.email ?? ""}
         userImage={user.image ?? undefined}
+        workspaces={workspaces}
+        isOrgAdmin={actor.isOrgAdmin}
+        researchCaptureEnabled={researchCaptureEnabled}
         showOrgRoadmap
       />
 
       <TooltipProvider>
         <SidebarProvider
           defaultOpen={sidebarDefaultOpen}
-          className="h-[calc(100dvh-3.5rem)] min-h-0 overflow-hidden md:h-screen"
+          className="h-[calc(100dvh-3rem)] min-h-0 overflow-hidden md:h-screen"
           style={{
             "--sidebar-width": "13.75rem",
             "--sidebar-width-icon": "3.5rem",
@@ -83,15 +85,13 @@ export default async function OrgRoadmapLayout({ children, params }: OrgRoadmapL
             isOrgAdmin={actor.isOrgAdmin}
           />
 
-          <SidebarInset className="min-w-0 overflow-y-auto bg-surface-app pb-16 md:pb-0">
+          <SidebarInset className="min-w-0 overflow-y-auto bg-surface-app pb-[env(safe-area-inset-bottom)] md:pb-0">
             {children}
           </SidebarInset>
 
           <PanelShell initialPin={initialPanelPin} />
         </SidebarProvider>
       </TooltipProvider>
-
-      <BottomNav orgSlug={orgSlug} workspaceSlug={anchorWorkspace.slug} researchCaptureEnabled={researchCaptureEnabled} />
     </PanelProvider>
   );
 }

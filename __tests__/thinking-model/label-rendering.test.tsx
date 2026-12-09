@@ -28,7 +28,7 @@ vi.mock("@/app/[orgSlug]/[workspaceSlug]/okrs/actions", () => ({
 
 import { ThinkingModelProvider } from "@/components/thinking-model/thinking-model-provider"
 import { resolveThinkingModel } from "@/lib/thinking-model/resolve"
-import { BottomNav } from "@/components/bottom-nav"
+import { MobileNavSheet } from "@/components/mobile-nav-sheet"
 import { AddObjectiveForm } from "@/components/okrs/add-objective-form"
 import { AddKeyResultForm } from "@/components/okrs/add-key-result-form"
 import { CreateCycleForm } from "@/components/okrs/create-cycle-form"
@@ -62,7 +62,7 @@ describe("CLASSIC copy is unchanged (no provider, NULL, and explicit CLASSIC all
   ]
 
   it.each(variants)("%s", (_name, wrap) => {
-    render(wrap(createElement(BottomNav, { orgSlug: "acme", workspaceSlug: "alpha" })))
+    render(wrap(createElement(MobileNavSheet, { open: true, onOpenChange: () => {}, orgSlug: "acme", workspaceSlug: "alpha", workspaceName: "Alpha" })))
     expect(screen.getByText("OKRs")).toBeInTheDocument()
     cleanup()
 
@@ -117,7 +117,7 @@ describe("TORRES_OST renames a whole screen consistently", () => {
   const torres = { thinkingModel: "TORRES_OST" }
 
   it("nav, add forms and cycle card agree on Outcome / Success metric", () => {
-    render(withModel(torres, createElement(BottomNav, { orgSlug: "acme", workspaceSlug: "alpha" })))
+    render(withModel(torres, createElement(MobileNavSheet, { open: true, onOpenChange: () => {}, orgSlug: "acme", workspaceSlug: "alpha", workspaceName: "Alpha" })))
     expect(screen.getByText("Outcomes")).toBeInTheDocument()
     expect(screen.queryByText("OKRs")).not.toBeInTheDocument()
     cleanup()
@@ -138,7 +138,7 @@ describe("TORRES_OST renames a whole screen consistently", () => {
   })
 
   it("OPPORTUNITY_FIRST_OKR renders CLASSIC names", () => {
-    render(withModel({ thinkingModel: "OPPORTUNITY_FIRST_OKR" }, createElement(BottomNav, { orgSlug: "acme", workspaceSlug: "alpha" })))
+    render(withModel({ thinkingModel: "OPPORTUNITY_FIRST_OKR" }, createElement(MobileNavSheet, { open: true, onOpenChange: () => {}, orgSlug: "acme", workspaceSlug: "alpha", workspaceName: "Alpha" })))
     expect(screen.getByText("OKRs")).toBeInTheDocument()
   })
 

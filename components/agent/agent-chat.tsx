@@ -28,6 +28,9 @@ import { Button } from "@/components/ui/button"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import {
+  Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle,
+} from "@/components/ui/sheet"
 import { announceConversationArchiveChange } from "@/components/conversations/archive-events"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
@@ -191,6 +194,9 @@ type Props = {
    * it); ignored by the rail, which has no inline list.
    */
   listOpen?: boolean
+  /** Mobile-only slide-over drawer for the conversation list below `md`. */
+  mobileListOpen?: boolean
+  onMobileListOpenChange?: (open: boolean) => void
   /** Conversations the shell has marked read this session (after its dwell), overriding the server-rendered status. */
   reviewedIds?: ReadonlySet<string>
   /** Optional workspace squads for Squad grouping in the sidebar. */
@@ -276,6 +282,8 @@ export function AgentChat({
   initialPreviewOpen = false,
   railActive,
   listOpen = true,
+  mobileListOpen = false,
+  onMobileListOpenChange,
   reviewedIds,
   squads = [],
   initialTeamOpen = false,
@@ -1409,6 +1417,175 @@ export function AgentChat({
     },
   }
 
+  const renderChatListBody = (onSelectThread?: () => void) => (
+    <>
+      {!showArchived && (
+        <div className="flex flex-col gap-1.5 border-b border-default p-2">
+          <div className="relative flex items-center">
+            <Search aria-hidden="true" className="pointer-events-none absolute left-2 size-3.5 text-text-subtle" />
+            <input
+              type="search"
+              value={listQuery}
+              onChange={(e) => setListQuery(e.target.value)}
+              aria-label="Filter chats"
+              placeholder="Filter chats…"
+              className="h-7 w-full rounded-md border border-default bg-surface-card pl-7 pr-6 text-xs text-text-primary placeholder:text-text-subtle focus-visible:border-border-focus focus-visible:outline-none [&::-webkit-search-cancel-button]:hidden"
+            />
+            {listQuery && (
+              <button
+                type="button"
+                onClick={() => setListQuery("")}
+                aria-label="Clear chat filter"
+                className="absolute right-1.5 text-text-subtle hover:text-text-primary"
+              >
+                <XIcon aria-hidden="true" className="size-3" />
+              </button>
+            )}
+          </div>
+          {hasAnySquads && (
+            <div className="grid grid-cols-2 rounded-md border border-border-default bg-surface-navigation-active p-0.5 text-[11px]" role="group" aria-label="Group chats by">
+              <button
+                type="button"
+                aria-pressed={listGroupBy === "status"}
+                onClick={() => setListGroupBy("status")}
+                className={cn(
+                  "rounded py-0.5 font-medium",
+                  listGroupBy === "status" ? "bg-surface-card text-text-primary shadow-xs" : "text-text-subtle hover:text-text-primary",
+                )}
+              >
+                Status
+              </button>
+              <button
+                type="button"
+                aria-pressed={listGroupBy === "squad"}
+                onClick={() => setListGroupBy("squad")}
+                className={cn(
+                  "rounded py-0.5 font-medium",
+                  listGroupBy === "squad" ? "bg-surface-card text-text-primary shadow-xs" : "text-text-subtle hover:text-text-primary",
+                )}
+              >
+                Squad
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      <ScrollArea className="min-h-0 flex-1 p-2">
+        <ul className="flex flex-col gap-1">
+          {(showArchived ? archivedChats : effectiveConversations).length === 0 && (
+            <li className="px-2 py-6 text-center text-sm text-text-subtle">
+              {showArchived ? "No archived chats" : listQuery.trim() ? "No matching chats" : "No conversations yet"}
+            </li>
+          )}
+          {groups && !showArchived
+            ? groups.map((group) => (
+                <li key={group.id} className="flex flex-col gap-1">
+                  <p className="flex items-center justify-between px-3 pt-3 text-[11px] font-semibold uppercase tracking-wide text-text-subtle">
+                    <span>{group.label}</span>
+                    <span>{group.items.length}</span>
+                  </p>
+                  <ul className="flex flex-col gap-1">
+                    {nestSpawnedThreads(group.items).map((c) => (
+                      <ConversationRow
+                        key={c.id}
+                        c={c}
+                        depth={c.depth}
+                        status={group.id}
+                        active={c.id === activeConversationId}
+                        basePath={basePath}
+                        routeSegment={routeSegment}
+                        archived={false}
+                        onSelect={onSelectThread}
+                        onToggleArchived={() => void changeArchived(c.id, true)}
+                        onOpenTeam={() => {
+                          onSelectThread?.()
+                          openConversationTeam(c.id)
+                        }}
+                      />
+                    ))}
+                  </ul>
+                </li>
+              ))
+            : squadGroups && !showArchived
+              ? squadGroups.map((group) => (
+                  <li key={group.id} className="flex flex-col gap-1">
+                    <p className="flex items-center justify-between px-3 pt-3 text-[11px] font-semibold uppercase tracking-wide text-text-subtle">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        {group.color && (
+                          <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: group.color }} />
+                        )}
+                        <span className="truncate">{group.label}</span>
+                      </span>
+                      <span>{group.items.length}</span>
+                    </p>
+                    <ul className="flex flex-col gap-1">
+                      {nestSpawnedThreads(group.items).map((c) => (
+                        <ConversationRow
+                          key={c.id}
+                          c={c}
+                          depth={c.depth}
+                          status={
+                            c.lastActivityAt
+                              ? classifyBoardCard({
+                                  runStatus: c.runStatus ?? null,
+                                  substatus: c.substatus ?? null,
+                                  pendingQuestions: c.pendingQuestions,
+                                  pendingDecisions: c.pendingDecisions,
+                                  proposedReply: c.proposedReply ?? null,
+                                  scheduledWakeup: c.scheduledWakeup ?? null,
+                                  messageCount: c.messageCount ?? 1,
+                                  lastActivityAt: c.lastActivityAt,
+                                  reviewedAt: c.reviewedAt ?? null,
+                                })
+                              : null
+                          }
+                          active={c.id === activeConversationId}
+                          basePath={basePath}
+                          routeSegment={routeSegment}
+                          archived={false}
+                          onSelect={onSelectThread}
+                          onToggleArchived={() => void changeArchived(c.id, true)}
+                          onOpenTeam={() => {
+                            onSelectThread?.()
+                            openConversationTeam(c.id)
+                          }}
+                        />
+                      ))}
+                    </ul>
+                  </li>
+                ))
+              : nestSpawnedThreads(showArchived ? archivedChats : effectiveConversations).map((c) => (
+                  <ConversationRow
+                    key={c.id}
+                    c={c}
+                    depth={c.depth}
+                    status={null}
+                    active={c.id === activeConversationId}
+                    basePath={basePath}
+                    routeSegment={routeSegment}
+                    archived={showArchived}
+                    onSelect={onSelectThread}
+                    onToggleArchived={() => void changeArchived(c.id, !showArchived)}
+                    onOpenTeam={
+                      showArchived
+                        ? undefined
+                        : () => {
+                            onSelectThread?.()
+                            openConversationTeam(c.id)
+                          }
+                    }
+                  />
+                ))}
+        </ul>
+      </ScrollArea>
+      <div className="border-t border-default p-2">
+        <Button variant="ghost" size="sm" className="w-full justify-start" onClick={() => void toggleArchivedList()}>
+          {showArchived ? "Back to chats" : "Archived chats"}
+        </Button>
+      </div>
+    </>
+  )
+
   return (
     <div
       {...dropHandlers}
@@ -1422,162 +1599,26 @@ export function AgentChat({
           Drop files to attach them to your message
         </div>
       )}
-      {/* Conversation list — page only; in the rail these controls live in the
-          rail header instead, because 256px of list plus a readable thread does
-          not fit in a 320–560px column. Shown or removed entirely by the page
-          shell's title-bar toggle (no residual strip). Below md it is hidden
-          outright, as before. */}
+      {/* Conversation list — page only; desktop renders inline, mobile opens in a slide-over sheet. */}
       {!isRail && listOpen && (
-      <aside aria-label="Chat history" className="hidden w-64 shrink-0 flex-col border-r border-default bg-surface-inset md:flex">
-        {!showArchived && (
-          <div className="flex flex-col gap-1.5 border-b border-default p-2">
-            <div className="relative flex items-center">
-              <Search aria-hidden="true" className="pointer-events-none absolute left-2 size-3.5 text-text-subtle" />
-              <input
-                type="search"
-                value={listQuery}
-                onChange={(e) => setListQuery(e.target.value)}
-                aria-label="Filter chats"
-                placeholder="Filter chats…"
-                className="h-7 w-full rounded-md border border-default bg-surface-card pl-7 pr-6 text-xs text-text-primary placeholder:text-text-subtle focus-visible:border-border-focus focus-visible:outline-none [&::-webkit-search-cancel-button]:hidden"
-              />
-              {listQuery && (
-                <button
-                  type="button"
-                  onClick={() => setListQuery("")}
-                  aria-label="Clear chat filter"
-                  className="absolute right-1.5 text-text-subtle hover:text-text-primary"
-                >
-                  <XIcon aria-hidden="true" className="size-3" />
-                </button>
-              )}
-            </div>
-            {hasAnySquads && (
-              <div className="grid grid-cols-2 rounded-md border border-border-default bg-surface-navigation-active p-0.5 text-[11px]" role="group" aria-label="Group chats by">
-                <button
-                  type="button"
-                  aria-pressed={listGroupBy === "status"}
-                  onClick={() => setListGroupBy("status")}
-                  className={cn(
-                    "rounded py-0.5 font-medium",
-                    listGroupBy === "status" ? "bg-surface-card text-text-primary shadow-xs" : "text-text-subtle hover:text-text-primary",
-                  )}
-                >
-                  Status
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={listGroupBy === "squad"}
-                  onClick={() => setListGroupBy("squad")}
-                  className={cn(
-                    "rounded py-0.5 font-medium",
-                    listGroupBy === "squad" ? "bg-surface-card text-text-primary shadow-xs" : "text-text-subtle hover:text-text-primary",
-                  )}
-                >
-                  Squad
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-        <ScrollArea className="min-h-0 flex-1 p-2">
-          <ul className="flex flex-col gap-1">
-            {(showArchived ? archivedChats : effectiveConversations).length === 0 && (
-              <li className="px-2 py-6 text-center text-sm text-text-subtle">
-                {showArchived ? "No archived chats" : listQuery.trim() ? "No matching chats" : "No conversations yet"}
-              </li>
-            )}
-            {groups && !showArchived
-              ? groups.map((group) => (
-                  <li key={group.id} className="flex flex-col gap-1">
-                    <p className="flex items-center justify-between px-3 pt-3 text-[11px] font-semibold uppercase tracking-wide text-text-subtle">
-                      <span>{group.label}</span>
-                      <span>{group.items.length}</span>
-                    </p>
-                    <ul className="flex flex-col gap-1">
-                      {nestSpawnedThreads(group.items).map((c) => (
-                        <ConversationRow
-                          key={c.id}
-                          c={c}
-                          depth={c.depth}
-                          status={group.id}
-                          active={c.id === activeConversationId}
-                          basePath={basePath}
-                          routeSegment={routeSegment}
-                          archived={false}
-                          onToggleArchived={() => void changeArchived(c.id, true)}
-                          onOpenTeam={() => openConversationTeam(c.id)}
-                        />
-                      ))}
-                    </ul>
-                  </li>
-                ))
-              : squadGroups && !showArchived
-                ? squadGroups.map((group) => (
-                    <li key={group.id} className="flex flex-col gap-1">
-                      <p className="flex items-center justify-between px-3 pt-3 text-[11px] font-semibold uppercase tracking-wide text-text-subtle">
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          {group.color && (
-                            <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: group.color }} />
-                          )}
-                          <span className="truncate">{group.label}</span>
-                        </span>
-                        <span>{group.items.length}</span>
-                      </p>
-                      <ul className="flex flex-col gap-1">
-                        {nestSpawnedThreads(group.items).map((c) => (
-                          <ConversationRow
-                            key={c.id}
-                            c={c}
-                            depth={c.depth}
-                            status={
-                              c.lastActivityAt
-                                ? classifyBoardCard({
-                                    runStatus: c.runStatus ?? null,
-                                    substatus: c.substatus ?? null,
-                                    pendingQuestions: c.pendingQuestions,
-                                    pendingDecisions: c.pendingDecisions,
-                                    proposedReply: c.proposedReply ?? null,
-                                    scheduledWakeup: c.scheduledWakeup ?? null,
-                                    messageCount: c.messageCount ?? 1,
-                                    lastActivityAt: c.lastActivityAt,
-                                    reviewedAt: c.reviewedAt ?? null,
-                                  })
-                                : null
-                            }
-                            active={c.id === activeConversationId}
-                            basePath={basePath}
-                            routeSegment={routeSegment}
-                            archived={false}
-                            onToggleArchived={() => void changeArchived(c.id, true)}
-                            onOpenTeam={() => openConversationTeam(c.id)}
-                          />
-                        ))}
-                      </ul>
-                    </li>
-                  ))
-                : nestSpawnedThreads(showArchived ? archivedChats : effectiveConversations).map((c) => (
-                    <ConversationRow
-                      key={c.id}
-                      c={c}
-                      depth={c.depth}
-                      status={null}
-                      active={c.id === activeConversationId}
-                      basePath={basePath}
-                      routeSegment={routeSegment}
-                      archived={showArchived}
-                      onToggleArchived={() => void changeArchived(c.id, !showArchived)}
-                      onOpenTeam={showArchived ? undefined : () => openConversationTeam(c.id)}
-                    />
-                  ))}
-          </ul>
-        </ScrollArea>
-        <div className="border-t border-default p-2">
-          <Button variant="ghost" size="sm" className="w-full justify-start" onClick={() => void toggleArchivedList()}>
-            {showArchived ? "Back to chats" : "Archived chats"}
-          </Button>
-        </div>
-      </aside>
+        <aside aria-label="Chat history" className="hidden w-64 shrink-0 flex-col border-r border-default bg-surface-inset md:flex">
+          {renderChatListBody()}
+        </aside>
+      )}
+      {!isRail && (
+        <Sheet open={mobileListOpen} onOpenChange={(next) => onMobileListOpenChange?.(next)}>
+          <SheetContent
+            side="left"
+            className="flex w-[min(20rem,86vw)] flex-col gap-0 border-r border-default bg-surface-inset p-0 md:hidden"
+            aria-label="Chat history"
+          >
+            <SheetHeader className="border-b border-default px-3 py-2.5">
+              <SheetTitle className="text-sm font-semibold text-text-primary">Threads</SheetTitle>
+              <SheetDescription className="sr-only">Switch between workspace conversations</SheetDescription>
+            </SheetHeader>
+            {renderChatListBody(() => onMobileListOpenChange?.(false))}
+          </SheetContent>
+        </Sheet>
       )}
 
       {/* Thread + composer.
@@ -2224,6 +2265,7 @@ function ConversationRow({
   basePath,
   routeSegment = "agent",
   archived,
+  onSelect,
   onToggleArchived,
   onOpenTeam,
 }: {
@@ -2235,6 +2277,7 @@ function ConversationRow({
   basePath: string
   routeSegment?: "agent" | "conversations"
   archived: boolean
+  onSelect?: () => void
   onToggleArchived: () => void
   onOpenTeam?: () => void
 }) {
@@ -2280,6 +2323,7 @@ function ConversationRow({
           {depth > 0 && <CornerDownRightIcon aria-label="Spawned by another thread" className="size-3 shrink-0 text-text-subtle" />}
           <Link
             href={`${basePath}/${routeSegment}?c=${c.id}`}
+            onClick={onSelect}
             aria-current={active ? "page" : undefined}
             className={cn(
               "min-w-0 flex-1 truncate focus-visible:outline-none after:absolute after:inset-0 after:rounded-lg",

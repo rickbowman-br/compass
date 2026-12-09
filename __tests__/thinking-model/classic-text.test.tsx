@@ -65,7 +65,7 @@ vi.mock("@/components/panels/panel-parts", async (importOriginal) => ({
   useEntityDetail: () => ({ data: entityDetail.data, error: false, mutate: noop, refresh: noop }),
 }))
 
-import { BottomNav } from "@/components/bottom-nav"
+import { MobileNavSheet } from "@/components/mobile-nav-sheet"
 import { AddObjectiveForm } from "@/components/okrs/add-objective-form"
 import { AddKeyResultForm } from "@/components/okrs/add-key-result-form"
 import { CreateCycleForm } from "@/components/okrs/create-cycle-form"
@@ -156,7 +156,7 @@ const cycleWith = (row: typeof cycle, objectives: number) => ({
 
 describe("CLASSIC text is identical to main", () => {
   // Research is a workspace module now (default off); the recorded main text had it on.
-check("bottom-nav", <BottomNav {...common} researchCaptureEnabled />)
+  check("mobile-nav-sheet", <MobileNavSheet open onOpenChange={noop} workspaceName="Alpha" {...common} researchCaptureEnabled />)
   check("add-objective closed", <AddObjectiveForm cycleId="c1" {...common} />)
   check("add-objective open", <AddObjectiveForm cycleId="c1" {...common} />, click("Add objective"))
   check("add-key-result closed", <AddKeyResultForm objectiveId="o1" objectiveTitle="Grow" {...common} />)

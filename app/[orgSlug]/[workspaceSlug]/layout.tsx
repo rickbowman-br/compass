@@ -5,7 +5,6 @@ import { getUserWorkspaces } from "@/lib/workspace"
 import { getWorkspaceContext, requireWorkspaceContext } from "@/lib/workspace-context"
 import { getSessionUser } from "@/lib/session"
 import { Sidebar } from "@/components/sidebar"
-import { BottomNav } from "@/components/bottom-nav"
 import { MobileHeader } from "@/components/mobile-header"
 import { PanelProvider } from "@/components/panels/panel-context"
 import { WorkItemLinkScopeProvider } from "@/components/work-item-link-scope"
@@ -142,9 +141,12 @@ export default async function WorkspaceLayout({
           userName={user.name ?? user.email ?? ""}
           userEmail={user.email ?? ""}
           userImage={user.image ?? undefined}
+          workspaces={workspaces}
           isOrgAdmin={isOrgAdmin}
           isPlatformAdmin={isPlatformAdminEmail(user.email)}
           showOrgRoadmap={workspaces.filter((w) => w.orgSlug === orgSlug).length > 1}
+          researchCaptureEnabled={researchCaptureEnabled}
+          updatesEnabled={updatesEnabled}
           followingEnabled={followingEnabled}
           unreadNotifications={unreadNotifications}
         />
@@ -164,7 +166,7 @@ export default async function WorkspaceLayout({
             // absolutely positioned descendant already resolves against a
             // closer positioned ancestor (SidebarInset, or the fixed sidebar
             // container), and `relative` does not capture `fixed` children.
-            className="relative h-[calc(100dvh-3.5rem)] min-h-0 overflow-hidden md:h-screen"
+            className="relative h-[calc(100dvh-3rem)] min-h-0 overflow-hidden md:h-screen"
             style={{
               "--sidebar-width": "13.75rem",
               "--sidebar-width-icon": "3.5rem",
@@ -200,8 +202,8 @@ export default async function WorkspaceLayout({
 
             <AgentDrive workspaceId={workspace.id} basePath={`/${orgSlug}/${workspaceSlug}`} />
 
-            {/* Main content — extra bottom padding on mobile to clear the fixed bottom nav */}
-            <SidebarInset className="min-w-0 overflow-y-auto bg-surface-app pb-16 md:pb-0">
+            {/* Main content — full vertical height on mobile (no bottom bar) */}
+            <SidebarInset className="min-w-0 overflow-y-auto bg-surface-app pb-[env(safe-area-inset-bottom)] md:pb-0">
               {isReadOnly && <ReadOnlyBanner />}
               {children}
             </SidebarInset>
@@ -215,9 +217,6 @@ export default async function WorkspaceLayout({
             <PanelShell initialPin={initialPanelPin} chainGraphEnabled={chainGraphEnabled()} />
           </SidebarProvider>
         </TooltipProvider>
-
-        {/* Mobile bottom nav — shown on small screens only */}
-        <BottomNav orgSlug={orgSlug} workspaceSlug={workspaceSlug} researchCaptureEnabled={researchCaptureEnabled} updatesEnabled={updatesEnabled} />
         </ConversationPanelProvider>
         </AgentRailProvider>
         </PanelProvider>

@@ -15,7 +15,7 @@
 // overall (across all orgs) — deterministic because getUserWorkspaces()
 // already returns a stably-ordered list.
 
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -68,7 +68,7 @@ describe("SettingsLayout (account-wide /settings chrome)", () => {
 
   afterEach(cleanup);
 
-  it("wraps children in the same Sidebar/BottomNav chrome as workspace routes, anchored on the first workspace membership overall", async () => {
+  it("wraps children in the same Sidebar/MobileHeader chrome as workspace routes, anchored on the first workspace membership overall", async () => {
     getUserWorkspaces.mockResolvedValue([
       { id: "ws-2", name: "B Workspace", slug: "b-ws", orgSlug: "acme", orgName: "Acme" },
       { id: "ws-1", name: "A Workspace", slug: "a-ws", orgSlug: "other-org", orgName: "Other Org" },
@@ -91,11 +91,20 @@ describe("SettingsLayout (account-wide /settings chrome)", () => {
     expect(mainNav.querySelector('a[href="/acme/b-ws/okrs"]')).toBeTruthy();
     expect(screen.getAllByText("B Workspace").length).toBeGreaterThan(0);
 
-    // BottomNav (mobile chrome) renders real workspace-scoped links too.
-    const bottomNav = screen.getByRole("navigation", { name: "Primary navigation" });
-    expect(within(bottomNav).getByRole("link", { name: "OKRs" })).toHaveAttribute(
+    // Mobile header chrome offers 1-tap Conversations and opens the Option C sheet with real workspace-scoped links.
+    expect(screen.getByTestId("mobile-header-conversations")).toHaveAttribute(
+      "href",
+      "/acme/b-ws/conversations"
+    );
+    fireEvent.click(screen.getByTestId("mobile-nav-trigger"));
+    const mobileNav = await screen.findByRole("navigation", { name: "Primary navigation" });
+    expect(within(mobileNav).getByRole("link", { name: "OKRs" })).toHaveAttribute(
       "href",
       "/acme/b-ws/okrs"
+    );
+    expect(within(mobileNav).getByRole("link", { name: "Conversations" })).toHaveAttribute(
+      "href",
+      "/acme/b-ws/conversations"
     );
   });
 

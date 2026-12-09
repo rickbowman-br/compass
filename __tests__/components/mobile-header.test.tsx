@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import "@testing-library/jest-dom/vitest"
 
+let mockPathname = "/rbcodelabs/compass/okrs"
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/rbcodelabs/compass/okrs",
+  usePathname: () => mockPathname,
   useRouter: () => ({ push: vi.fn() }),
 }))
 
@@ -31,7 +32,64 @@ function openAccountMenu(isOrgAdmin = false) {
   fireEvent.click(screen.getByRole("button", { name: "Account" }))
 }
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  mockPathname = "/rbcodelabs/compass/okrs"
+})
+
+describe("MobileHeader Option C navigation", () => {
+  it("offers 1-tap access to Conversations directly in the mobile header", () => {
+    render(<MobileHeader {...baseProps} />)
+
+    const conversationsLink = screen.getByTestId("mobile-header-conversations")
+    expect(conversationsLink).toHaveAttribute("href", "/rbcodelabs/compass/conversations")
+    expect(conversationsLink).not.toHaveAttribute("aria-current")
+  })
+
+  it("marks the header Conversations trigger active on /conversations", () => {
+    mockPathname = "/rbcodelabs/compass/conversations"
+    render(<MobileHeader {...baseProps} />)
+
+    const conversationsLink = screen.getByTestId("mobile-header-conversations")
+    expect(conversationsLink).toHaveAttribute("aria-current", "page")
+    expect(screen.getByTestId("mobile-nav-trigger")).toHaveTextContent("Conversations")
+  })
+
+  it("shows the current section in the quiet top switcher and opens the bottom sheet nav", async () => {
+    mockPathname = "/rbcodelabs/compass/roadmap"
+    render(<MobileHeader {...baseProps} researchCaptureEnabled updatesEnabled />)
+
+    const trigger = screen.getByTestId("mobile-nav-trigger")
+    expect(trigger).toHaveTextContent("Roadmap")
+    expect(trigger).toHaveAttribute("aria-expanded", "false")
+
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute("aria-expanded", "true")
+
+    const nav = await screen.findByRole("navigation", { name: "Primary navigation" })
+    expect(within(nav).getByRole("link", { name: "Conversations" })).toHaveAttribute(
+      "href",
+      "/rbcodelabs/compass/conversations",
+    )
+    expect(within(nav).getByRole("link", { name: "Roadmap" })).toHaveAttribute("aria-current", "page")
+    expect(within(nav).getByRole("link", { name: "Docs" })).toHaveAttribute("href", "/rbcodelabs/compass/docs")
+    expect(within(nav).getByRole("link", { name: "Research" })).toHaveAttribute(
+      "href",
+      "/rbcodelabs/compass/capture",
+    )
+    expect(within(nav).getByRole("link", { name: "Updates" })).toHaveAttribute(
+      "href",
+      "/rbcodelabs/compass/updates",
+    )
+  })
+
+  it("opens the workspace search palette from the mobile header search icon", async () => {
+    render(<MobileHeader {...baseProps} />)
+
+    fireEvent.click(screen.getByRole("button", { name: "Search workspace" }))
+    expect(await screen.findByRole("combobox", { name: "Search workspace" })).toBeInTheDocument()
+  })
+})
 
 describe("MobileHeader account menu", () => {
   /**
