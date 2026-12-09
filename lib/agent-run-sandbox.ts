@@ -89,6 +89,8 @@ export function readEntryModules(harness: AgentHarness): { path: string; content
       // Imported by acp-adapter.ts (bash-guard) and acp-turn-entry.ts (github-access) for ACP DEVELOPER GitHub runs.
       { path: "bash-guard.ts", content: readFileSync(path.join(process.cwd(), "scripts/agent/bash-guard.ts"), "utf8") },
       { path: "github-access.ts", content: readFileSync(path.join(process.cwd(), "scripts/agent/github-access.ts"), "utf8") },
+      // Imported by github-access.ts (OUTPUT_FILE_LIMIT_KIB). Missing, every ACP run died at startup with ERR_MODULE_NOT_FOUND.
+      { path: "tool-progress.ts", content: readFileSync(path.join(process.cwd(), "scripts/agent/tool-progress.ts"), "utf8") },
     ]
   }
   return [
