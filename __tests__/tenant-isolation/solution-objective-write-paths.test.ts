@@ -418,6 +418,7 @@ const files = walk(ROOT)
 const KNOWN_PRISMA_CREATE_SITES: Record<string, number> = {
   "__tests__/okr-objective-reorder.integration.test.ts": 1, // Objective reorder fixtures use the disposable workspace row
   "__tests__/okr-reorder.integration.test.ts": 2, // reorder fixtures scoped to the disposable workspace created by the suite
+  "__tests__/opportunity-export-bundle.integration.test.ts": 4, // objective + two scope solutions (workspaceId derived from the created workspace/opportunity row) + one sibling solution under a sibling opportunity
   "__tests__/opportunity-export-scope.integration.test.ts": 4, // objective + two scope solutions (workspaceId derived from the created workspace/opportunity row) + one sibling solution under a sibling opportunity
   "__tests__/preview-automation-qa/postgres-integration.test.ts": 1,
   "__tests__/workspace-export-coverage.integration.test.ts": 2, // solution + objective fixtures for the round trip, each created with the fixture workspace's id
