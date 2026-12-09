@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react"
 import { Columns3, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { WorkspacePage, WorkspaceViewSwitcher } from "@/components/patterns"
@@ -12,6 +12,7 @@ import type { AgentBoardCard, AgentBoardCardSquad } from "@/lib/agent-board"
 import { AgentChat } from "@/components/agent/agent-chat"
 import { AgentBoard } from "@/components/agent/agent-board"
 import { ThreadLinkNavigationProvider } from "@/components/agent/markdown"
+import { conversationHref } from "@/lib/entity-links"
 import { cn } from "@/lib/utils"
 
 type ChatProps = Omit<
@@ -62,6 +63,9 @@ export function AgentPageShell({
   routeSegment?: "agent" | "conversations"
 }) {
   const router = useRouter()
+  const [, startTransition] = useTransition()
+  // Conversation a pill/card navigation is heading to; marked reviewed only once it is the one on screen.
+  const pendingReviewRef = useRef<string | null>(null)
   const [listOpen, setListOpen] = useState(initialListOpen)
   const [mobileListOpen, setMobileListOpen] = useState(false)
   const [view, setView] = useState<AgentView>(initialView)
@@ -133,6 +137,14 @@ export function AgentPageShell({
     }
   }, [view, workspaceId, activeConversationId])
 
+  // Navigation to a conversation opened from the board or a pill has landed: the target is now the active
+  // chat, so recording the review no longer marks something that has not loaded.
+  useEffect(() => {
+    if (view !== "chat" || !activeConversationId || pendingReviewRef.current !== activeConversationId) return
+    pendingReviewRef.current = null
+    void markReviewed(workspaceId, activeConversationId)
+  }, [view, workspaceId, activeConversationId])
+
   const changeView = useCallback(
     (next: AgentView) => {
       document.cookie = `${AGENT_VIEW_COOKIE}=${next}; path=/; max-age=${ONE_YEAR}`
@@ -152,16 +164,18 @@ export function AgentPageShell({
   const openFromBoard = useCallback(
     (conversationId: string, options?: { openTeam?: boolean }) => {
       document.cookie = `${AGENT_VIEW_COOKIE}=chat; path=/; max-age=${ONE_YEAR}`
-      setView("chat")
-      if (options?.openTeam) {
-        setTeamOpenRequest((prev) => ({ conversationId, nonce: (prev?.nonce ?? 0) + 1 }))
-      }
-      void markReviewed(workspaceId, conversationId)
-      const params = new URLSearchParams({ c: conversationId })
-      if (options?.openTeam) params.set("team", "1")
-      router.push(`${basePath}/${routeSegment}?${params.toString()}`)
+      pendingReviewRef.current = conversationId
+      // One transition for the view switch and the navigation: the shell keeps showing what it has until the
+      // target's payload arrives, instead of flashing the previous conversation under the chat view.
+      startTransition(() => {
+        setView("chat")
+        if (options?.openTeam) {
+          setTeamOpenRequest((prev) => ({ conversationId, nonce: (prev?.nonce ?? 0) + 1 }))
+        }
+        router.push(conversationHref(basePath, conversationId, { routeSegment, team: options?.openTeam }))
+      })
     },
-    [basePath, routeSegment, router, workspaceId]
+    [basePath, routeSegment, router]
   )
 
   const label = listOpen ? "Hide chat list" : "Show chat list"

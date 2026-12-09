@@ -39,8 +39,13 @@ vi.mock("next/link", () => ({
     <a
       href={href}
       onClick={(e) => {
-        e.preventDefault()
+        // Like the real next/link: the handler runs first; unless it prevented default, plain left-clicks are
+        // intercepted for client navigation, modified clicks fall through to the browser.
         onClick?.(e)
+        if (e.defaultPrevented) return
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+        e.preventDefault()
+        routerPush(href)
       }}
       {...rest}
     >
@@ -395,5 +400,205 @@ describe("Conversation link pill ([[thread:<id>|Label]]) click navigation (FB-19
     fireEvent.click(screen.getByTestId("thread-link-chip"))
     expect(onOpenThread).toHaveBeenCalledWith(TARGET_ID)
     expect(parentClick).not.toHaveBeenCalled()
+  })
+
+  it("renders a non-link chip (never a bare ?c= href) when no provider or scope is present", () => {
+    render(<Markdown>{`Jump to [[thread:${TARGET_ID}|Orphan thread]].`}</Markdown>)
+
+    const chip = screen.getByTestId("thread-link-chip")
+    expect(chip).toHaveTextContent("Orphan thread")
+    expect(chip.tagName).toBe("SPAN")
+    expect(chip).not.toHaveAttribute("href")
+    fireEvent.click(chip)
+    expect(routerPush).not.toHaveBeenCalled()
+  })
+
+  it("falls back to an absolute /agent href from the WorkItemLinkScope", () => {
+    render(
+      <WorkItemLinkScopeProvider orgSlug="test" workspaceSlug="compass">
+        <Markdown>{`Jump to [[thread:${TARGET_ID}|Scoped]].`}</Markdown>
+      </WorkItemLinkScopeProvider>,
+    )
+    const chip = screen.getByTestId("thread-link-chip")
+    expect(chip).toHaveAttribute("href", `/test/compass/agent?c=${TARGET_ID}`)
+    expect(chip.getAttribute("href")).not.toMatch(/^\?/)
+  })
+
+  describe("board card and dock navigation", () => {
+    const card = {
+      id: TARGET_ID,
+      title: "Board target",
+      messageCount: 2,
+      runStatus: "SUCCEEDED",
+      lastActivityAt: "2026-12-04T15:00:00.000Z",
+      reviewedAt: null,
+    }
+
+    function renderBoardShell(fetchImpl?: (url: string) => Response | Promise<Response>) {
+      const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+        void init
+        if (fetchImpl) return fetchImpl(String(url))
+        return new Response(JSON.stringify({ cards: [card] }), { status: 200 })
+      })
+      vi.stubGlobal("fetch", fetchMock)
+      render(
+        <AgentPageShell
+          workspaceId={WORKSPACE_ID}
+          basePath="/test/compass"
+          routeSegment="agent"
+          conversations={[]}
+          activeConversationId={null}
+          initialMessages={[]}
+          userInitials="RB"
+          userId="user-1"
+          initialListOpen={true}
+          initialView="board"
+          initialBoardCards={[card]}
+        />,
+      )
+      return fetchMock
+    }
+
+    it("navigates once via router.push when a board card title is clicked, without marking it reviewed early", () => {
+      const fetchMock = renderBoardShell()
+      const link = screen.getByRole("link", { name: "Board target" })
+      expect(link).toHaveAttribute("href", `/test/compass/agent?c=${TARGET_ID}`)
+
+      fireEvent.click(link)
+      expect(routerPush).toHaveBeenCalledTimes(1)
+      expect(routerPush).toHaveBeenCalledWith(`/test/compass/agent?c=${TARGET_ID}`)
+      // The review is deferred until the target is the active conversation, not fired on click.
+      expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/review"))).toBe(false)
+    })
+
+    it("leaves modified clicks on a board card to the browser", () => {
+      renderBoardShell()
+      fireEvent.click(screen.getByRole("link", { name: "Board target" }), { metaKey: true })
+      expect(routerPush).not.toHaveBeenCalled()
+    })
+
+    it("marks the target reviewed once the navigation lands on it", async () => {
+      const reviewCalls: string[] = []
+      const fetchImpl = (url: string) => {
+        if (url.includes("/review")) reviewCalls.push(url)
+        return new Response(JSON.stringify({ cards: [card] }), { status: 200 })
+      }
+      const baseProps = {
+        workspaceId: WORKSPACE_ID,
+        basePath: "/test/compass",
+        routeSegment: "agent" as const,
+        conversations: [],
+        initialMessages: [],
+        userInitials: "RB",
+        userId: "user-1",
+        initialListOpen: true,
+        initialView: "board" as const,
+        initialBoardCards: [card],
+      }
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => fetchImpl(String(url))))
+      const { rerender } = render(<AgentPageShell {...baseProps} activeConversationId={null} />)
+      fireEvent.click(screen.getByRole("link", { name: "Board target" }))
+      expect(reviewCalls).toHaveLength(0)
+
+      // The RSC payload arrives: the page re-renders with the target active.
+      rerender(<AgentPageShell {...baseProps} activeConversationId={TARGET_ID} />)
+      await waitFor(() => expect(reviewCalls.length).toBeGreaterThan(0))
+      expect(reviewCalls[0]).toContain(`/conversations/${TARGET_ID}/review`)
+    })
+
+    it("opens the conversation from the dock tray 'Open chat' button", async () => {
+      renderBoardShell((url) => {
+        if (url.includes("/api/agent/orchestrator/dock")) {
+          return Response.json({
+            orchestratorId: "orch-1",
+            conversationId: CURRENT_ID,
+            title: "Workspace Orchestrator",
+            enabled: true,
+            runStatus: "SUCCEEDED",
+            currentActivity: null,
+            messages: [],
+          })
+        }
+        return Response.json({ cards: [card] })
+      })
+      fireEvent.click(screen.getByTestId("orchestrator-dock-orb"))
+      const open = await screen.findByTestId("orchestrator-dock-open-thread")
+      expect(open).toHaveAttribute("href", `/test/compass/agent?c=${CURRENT_ID}`)
+
+      fireEvent.click(open, { metaKey: true })
+      expect(routerPush).not.toHaveBeenCalled()
+
+      fireEvent.click(open)
+      expect(routerPush).toHaveBeenCalledWith(`/test/compass/agent?c=${CURRENT_ID}`)
+    })
+  })
+
+  it("on /conversations, ConversationPanel pills use the real openConversationInPanel router branch", async () => {
+    navState.pathname = "/test/compass/conversations"
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).includes(`/conversations/${CURRENT_ID}/messages`)) {
+          return Response.json({
+            messages: [
+              {
+                id: "m1",
+                role: "assistant",
+                content: `Follow up in [[thread:${TARGET_ID}|Drawer thread]].`,
+                createdAt: "2026-12-04T15:00:00.000Z",
+              },
+            ],
+            taskCards: {},
+          })
+        }
+        if (String(url).includes("/settings")) return Response.json({ title: "Current chat" })
+        return Response.json({ conversations: [] })
+      }),
+    )
+    render(
+      <ConversationPanelProvider workspaceId={WORKSPACE_ID} userId="user-1" userInitials="RB" orgSlug="test" workspaceSlug="compass">
+        <ConversationPanel conversationId={CURRENT_ID} />
+      </ConversationPanelProvider>,
+    )
+    const pill = await screen.findByTestId("thread-link-chip")
+
+    // Modifier-click on a non-/conversations-bound handler must stay with the browser.
+    fireEvent.click(pill, { metaKey: true })
+    expect(routerPush).not.toHaveBeenCalled()
+    expect(openPanelMock).not.toHaveBeenCalled()
+
+    fireEvent.click(pill)
+    expect(routerPush).toHaveBeenCalledWith(`/test/compass/conversations?c=${TARGET_ID}`)
+    expect(openPanelMock).not.toHaveBeenCalled()
+  })
+
+  it("modifier-click on a pill outside /conversations never calls the handler (panel drawer on /roadmap)", async () => {
+    // pathname is /test/compass/roadmap (default); same ConversationPanel, modified click.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).includes(`/conversations/${CURRENT_ID}/messages`)) {
+          return Response.json({
+            messages: [
+              { id: "m1", role: "assistant", content: `See [[thread:${TARGET_ID}|Roadmap drawer]].`, createdAt: "2026-12-04T15:00:00.000Z" },
+            ],
+            taskCards: {},
+          })
+        }
+        if (String(url).includes("/settings")) return Response.json({ title: "Current chat" })
+        return Response.json({ conversations: [] })
+      }),
+    )
+    render(
+      <ConversationPanelProvider workspaceId={WORKSPACE_ID} userId="user-1" userInitials="RB" orgSlug="test" workspaceSlug="compass">
+        <ConversationPanel conversationId={CURRENT_ID} />
+      </ConversationPanelProvider>,
+    )
+    const pill = await screen.findByTestId("thread-link-chip")
+    // The href is absolute, so a new-tab open from /roadmap lands on the conversations route, not /roadmap?c=.
+    expect(pill).toHaveAttribute("href", `/test/compass/conversations?c=${TARGET_ID}`)
+    fireEvent.click(pill, { metaKey: true })
+    expect(openPanelMock).not.toHaveBeenCalled()
+    expect(routerPush).not.toHaveBeenCalled()
   })
 })

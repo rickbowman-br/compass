@@ -86,6 +86,17 @@ export function workspaceBasePath({ orgSlug, workspaceSlug }: WorkspaceSlugs): s
   return `/${encodeURIComponent(orgSlug)}/${encodeURIComponent(workspaceSlug)}`
 }
 
+/** Absolute URL of a conversation on the full-page agent (`/agent`) or conversations route. */
+export function conversationHref(
+  basePath: string,
+  conversationId: string,
+  options?: { routeSegment?: "agent" | "conversations"; team?: boolean },
+): string {
+  const params = new URLSearchParams({ c: conversationId })
+  if (options?.team) params.set("team", "1")
+  return `${basePath}/${options?.routeSegment ?? "agent"}?${params.toString()}`
+}
+
 /** The `?detail=` value the panel router decodes back into (type, id). */
 function panelQuery(type: EntityLinkType, id: string): string {
   return `?detail=${encodeURIComponent(`${type}:${id}`)}`

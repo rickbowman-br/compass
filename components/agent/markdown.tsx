@@ -1,6 +1,6 @@
 "use client"
 
-import { createContext, useContext, useMemo, type ComponentProps, type MouseEvent, type ReactNode } from "react"
+import { createContext, useContext, type ComponentProps, type MouseEvent, type ReactNode } from "react"
 import { MessageSquare } from "lucide-react"
 
 import { AgentLink } from "@/components/agent/entity-link-card"
@@ -9,7 +9,7 @@ import { chipClass } from "@/components/comments/mention-chips"
 import { MarkdownContent } from "@/components/markdown-content"
 import { useWorkItemLinkScope } from "@/components/work-item-link-scope"
 import { mentionsAsMarkdownLinks, parseMentionHref } from "@/lib/comment-mentions"
-import { workspaceBasePath } from "@/lib/entity-links"
+import { conversationHref, workspaceBasePath } from "@/lib/entity-links"
 import {
   clearBoardCardHighlights,
   highlightBoardCard,
@@ -31,12 +31,8 @@ export function ThreadLinkNavigationProvider({
   onOpenThread,
   children,
 }: ThreadLinkNavigationContextValue & { children: ReactNode }) {
-  const value = useMemo(
-    () => ({ basePath, routeSegment, onOpenThread }),
-    [basePath, routeSegment, onOpenThread],
-  )
   return (
-    <ThreadLinkNavigationContext.Provider value={value}>
+    <ThreadLinkNavigationContext.Provider value={{ basePath, routeSegment, onOpenThread }}>
       {children}
     </ThreadLinkNavigationContext.Provider>
   )
@@ -46,10 +42,12 @@ function ThreadChipLink({ threadId, children }: { threadId: string; children?: R
   const nav = useContext(ThreadLinkNavigationContext)
   const scope = useWorkItemLinkScope()
   const basePath = nav?.basePath ?? (scope ? workspaceBasePath(scope) : undefined)
-  const routeSegment = nav?.routeSegment ?? "agent"
+  // Never emit a bare `?c=`: it resolves against whatever page the pill is on (e.g. /roadmap?c=id). Callers
+  // that can render a pill mount a ThreadLinkNavigationProvider or a WorkItemLinkScope; without either the
+  // pill still renders (and highlights its board card) but is not a link.
   const href = basePath
-    ? `${basePath}/${routeSegment}?c=${encodeURIComponent(threadId)}`
-    : `?c=${encodeURIComponent(threadId)}`
+    ? conversationHref(basePath, threadId, { routeSegment: nav?.routeSegment })
+    : undefined
 
   const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
     clearBoardCardHighlights()
@@ -59,6 +57,24 @@ function ThreadChipLink({ threadId, children }: { threadId: string; children?: R
       e.stopPropagation()
       nav.onOpenThread(threadId)
     }
+  }
+
+  const chipClassName =
+    "inline-flex items-center gap-1 rounded-md border border-border-default bg-surface-inset px-1.5 py-0.5 align-baseline text-xs font-medium text-text-primary no-underline transition-colors hover:border-status-info/60 hover:bg-status-info-surface hover:text-status-info focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+
+  if (!href) {
+    return (
+      <span
+        data-testid="thread-link-chip"
+        data-thread-link={threadId}
+        onMouseEnter={() => highlightBoardCard(threadId, { scroll: true })}
+        onMouseLeave={() => clearBoardCardHighlights()}
+        className={chipClassName}
+      >
+        <MessageSquare aria-hidden="true" className="size-3 shrink-0 text-status-info" />
+        <span>{children}</span>
+      </span>
+    )
   }
 
   return (
@@ -79,7 +95,7 @@ function ThreadChipLink({ threadId, children }: { threadId: string; children?: R
         clearBoardCardHighlights()
       }}
       onClick={handleClick}
-      className="inline-flex items-center gap-1 rounded-md border border-border-default bg-surface-inset px-1.5 py-0.5 align-baseline text-xs font-medium text-text-primary no-underline transition-colors hover:border-status-info/60 hover:bg-status-info-surface hover:text-status-info focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+      className={chipClassName}
     >
       <MessageSquare aria-hidden="true" className="size-3 shrink-0 text-status-info" />
       <span>{children}</span>

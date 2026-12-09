@@ -351,7 +351,7 @@ describe("WorkspaceSearchPalette inline Ask AI", () => {
   const QUESTION = "why is onboarding drop-off up?"
 
   /** Routes the three endpoints the inline ask touches. `finish` ends a held-open run stream. */
-  function routeFetch(options: { turn?: () => Response; holdOpen?: boolean } = {}) {
+  function routeFetch(options: { turn?: () => Response; holdOpen?: boolean; answer?: string } = {}) {
     let finish: () => void = () => {}
     const calls: { url: string; init?: RequestInit }[] = []
     vi.mocked(fetch).mockImplementation(async (input, init) => {
@@ -366,7 +366,7 @@ describe("WorkspaceSearchPalette inline Ask AI", () => {
         return new Response(new ReadableStream({
           start(controller) {
             controller.enqueue(encode(frame("run", run({ done: false, status: "RUNNING" }))))
-            controller.enqueue(encode(frame("event", { seq: 1, type: "agent", payload: answerText("Step 3 asks for an invite.") })))
+            controller.enqueue(encode(frame("event", { seq: 1, type: "agent", payload: answerText(options.answer ?? "Step 3 asks for an invite.") })))
             const end = () => { controller.enqueue(encode(frame("run", run()))); controller.enqueue(encode(frame("done", {}))); controller.close() }
             if (options.holdOpen) finish = end
             else end()
@@ -414,6 +414,23 @@ describe("WorkspaceSearchPalette inline Ask AI", () => {
     expect(screen.queryByRole("option")).not.toBeInTheDocument()
     expect(railState().open).toBe(false)
     expect(railState().seed).toBeNull()
+  })
+
+  it("opens a conversation pill in the answer in the rail, and leaves modified clicks to the browser", async () => {
+    routeFetch({ answer: "See [[thread:conv-other|Other chat]] for details." })
+    await askInline()
+    const pill = screen.getByTestId("thread-link-chip")
+    expect(pill).toHaveAttribute("href", "/acme/product/agent?c=conv-other")
+
+    fireEvent.click(pill, { metaKey: true })
+    expect(screen.getByRole("dialog")).toBeInTheDocument()
+    expect(railState().open).toBe(false)
+
+    fireEvent.click(pill)
+    await settle()
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    expect(railState()).toMatchObject({ open: true, conversationId: "conv-other" })
+    expect(push).not.toHaveBeenCalled()
   })
 
   it("shows a Stop button while streaming and Esc stops the turn without closing", async () => {

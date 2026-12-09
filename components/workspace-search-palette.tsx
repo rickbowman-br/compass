@@ -13,6 +13,7 @@ import { useAgentRailOptional } from "@/components/agent/agent-rail-context"
 import { useConversationPanelOptional } from "@/components/panels/conversation-panel"
 import { useAgentTurn } from "@/components/agent/use-agent-turn"
 import { PaletteAskAnswer } from "@/components/palette-ask-answer"
+import { conversationHref } from "@/lib/entity-links"
 import { ThreadLinkNavigationProvider } from "@/components/agent/markdown"
 import { SelectionAskPill } from "@/components/selection-ask-pill"
 import { registerAskHandler } from "@/lib/ask-selection-bus"
@@ -487,7 +488,7 @@ export function WorkspaceSearchPalette({
                   rail.setView("agent")
                   rail.openRail({ conversationId: threadId })
                 } else {
-                  router.push(`/${orgSlug}/${workspaceSlug}/agent?c=${encodeURIComponent(threadId)}`)
+                  router.push(conversationHref(`/${orgSlug}/${workspaceSlug}`, threadId))
                 }
               }}
             >

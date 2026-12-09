@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { conversationHref } from "@/lib/entity-links"
 import {
   AlertCircle,
   Bot,
@@ -339,7 +340,7 @@ export function OrchestratorDock({
             <div className="flex items-center gap-1">
               {dockState?.conversationId && (
                 <a
-                  href={`${basePath}/${routeSegment}?c=${encodeURIComponent(dockState.conversationId)}`}
+                  href={conversationHref(basePath, dockState.conversationId, { routeSegment })}
                   data-testid="orchestrator-dock-open-thread"
                   onClick={(e) => {
                     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
