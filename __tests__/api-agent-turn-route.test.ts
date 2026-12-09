@@ -1194,6 +1194,15 @@ describe("agent turn route — detached runs", () => {
       expect(env(runCommand)).not.toHaveProperty("AGENT_MCP_CONNECTORS")
     })
 
+    it("a follow-up with no agentId asks resolution to use the conversation's last agent; an explicit pick and a new conversation do not", async () => {
+      sandbox()
+      await POST(req({ workspaceId: "ws-1", message: "hi", conversationId: "c-1" }))
+      expect(identityMocks.resolve).toHaveBeenLastCalledWith(mockPrisma, { userId: "user-1", workspaceId: "ws-1", requestedAgentId: null, conversationId: "c-1" })
+      identityMocks.resolve.mockResolvedValue({ id: AGENT_ID, name: "Engineer" })
+      await POST(req({ workspaceId: "ws-1", message: "hi" }))
+      expect(identityMocks.resolve.mock.lastCall?.[1]).not.toHaveProperty("conversationId")
+    })
+
     it("a run with no agentId is exactly the built-in run: no agent, no attach, no model, no agent section", async () => {
       const { runCommand } = sandbox()
       await POST(req({ workspaceId: "ws-1", message: "hi" }))

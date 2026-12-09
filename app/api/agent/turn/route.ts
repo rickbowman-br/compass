@@ -268,7 +268,7 @@ export async function POST(request: NextRequest) {
     return new Response("Workspace not found or access denied.", { status: 404 })
   }
 
-  // ── Which agent runs this turn: explicit pick > personal default > workspace default > built-in ─────
+  // ── Which agent runs this turn: explicit pick > conversation's last agent > personal default > workspace default > built-in ─────
   // Resolved before anything is written (no conversation, no message, no claim), and every check runs here on the
   // server: a hand-edited agent id gets exactly what the picker would have given it. `"builtin"` is the picker's way to
   // choose the built-in agent on purpose. A DEFAULT that cannot run is dropped below instead of failing the turn.
@@ -279,7 +279,7 @@ export async function POST(request: NextRequest) {
   }
   let runAgent: AgentRecord | null = null
   try {
-    runAgent = await resolveRunAgent(prisma, { userId, workspaceId, requestedAgentId: agentPickedExplicitly ? (requestedAgentId as string) : null })
+    runAgent = await resolveRunAgent(prisma, { userId, workspaceId, requestedAgentId: agentPickedExplicitly ? (requestedAgentId as string) : null, ...(typeof body.conversationId === "string" && body.conversationId ? { conversationId: body.conversationId } : {}) })
   } catch (error) {
     if (error instanceof AgentSelectionError) return Response.json({ error: error.message, code: error.code }, { status: error.status })
     throw error

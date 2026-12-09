@@ -584,3 +584,65 @@ describe("agentIdentityValidForTurn", () => {
     expect(agentIdentityValidForTurn({ ...personalAgent, ownerType: "ORG" }, personalTurn)).toBe(false)
   })
 })
+
+describe("resolveRunAgent conversation continuity (explicit > conversation's last agent > defaults > built-in)", () => {
+  const secondShared = { ...sharedAgent, id: "agent-shared-2", name: "Second shared" }
+  const resolve = (requestedAgentId?: string | null, conversationId: string | null = "conv-1", workspaceId = HOME) =>
+    resolveRunAgent(prisma as never, { userId: "invoker", workspaceId, requestedAgentId, conversationId })
+  const chatRun = (overrides: Row = {}): Row => ({ id: "chat-run", conversationId: "conv-1", workspaceId: HOME, kind: "CHAT", agentId: secondShared.id, createdAt: new Date(), ...overrides })
+  beforeEach(() => {
+    db.state.agent.push({ ...secondShared })
+    db.state.agentWorkspaceGrant.push({ agentId: secondShared.id, workspaceId: HOME, access: "READ", revokedAt: null, grantedByUserId: "admin" })
+    db.state.agentRun = [chatRun()]
+    db.state.workspaceDefaultAgent = [{ workspaceId: HOME, agentId: sharedAgent.id }]
+  })
+
+  it("keeps the conversation's last agent instead of the default, asking for the newest run with a named agent", async () => {
+    await expect(resolve()).resolves.toMatchObject({ id: secondShared.id })
+    expect(prisma.agentRun.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { conversationId: "conv-1", workspaceId: HOME, kind: "CHAT", agentId: { not: null } },
+      orderBy: { createdAt: "desc" },
+    }))
+  })
+
+  it("lets an explicit pick beat the last agent, and 'builtin' beat both without looking the conversation up", async () => {
+    await expect(resolve(sharedAgent.id)).resolves.toMatchObject({ id: sharedAgent.id })
+    prisma.agentRun.findFirst.mockClear()
+    expect(await resolve("builtin")).toBeNull()
+    expect(prisma.agentRun.findFirst).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["suspended", () => { db.state.agent.find((a) => a.id === secondShared.id)!.status = "SUSPENDED" }],
+    ["no longer granted here", () => { db.state.agentWorkspaceGrant = db.state.agentWorkspaceGrant.filter((g) => g.agentId !== secondShared.id) }],
+    ["deleted", () => { db.state.agent = db.state.agent.filter((a) => a.id !== secondShared.id) }],
+  ])("silently falls through a last agent that is %s to the default", async (_label, arrange) => {
+    arrange()
+    await expect(resolve()).resolves.toMatchObject({ id: sharedAgent.id })
+  })
+
+  it("uses the defaults when the conversation has no prior named-agent run, or none is given", async () => {
+    db.state.agentRun = [chatRun({ agentId: null }), chatRun({ kind: "TASK" }), chatRun({ workspaceId: OTHER_WS }), chatRun({ conversationId: "conv-2" })]
+    await expect(resolve()).resolves.toMatchObject({ id: sharedAgent.id })
+    db.state.agentRun = [chatRun()]
+    await expect(resolve(null, null)).resolves.toMatchObject({ id: sharedAgent.id })
+  })
+
+  it("is the built-in agent when there is neither a last agent nor a default", async () => {
+    db.state.agentRun = []
+    db.state.workspaceDefaultAgent = []
+    expect(await resolve()).toBeNull()
+  })
+
+  it("treats a missing attribution column as no last agent", async () => {
+    prisma.agentRun.findFirst.mockRejectedValueOnce(Object.assign(new Error("missing"), { code: "P2022" }))
+    await expect(resolve()).resolves.toMatchObject({ id: sharedAgent.id })
+  })
+
+  it("does not change listRunnableAgents, which never looks at a conversation", async () => {
+    prisma.agentRun.findFirst.mockClear()
+    const { defaultAgentId } = await listRunnableAgents(prisma as never, { userId: "invoker", workspaceId: HOME })
+    expect(defaultAgentId).toBe(sharedAgent.id)
+    expect(prisma.agentRun.findFirst).not.toHaveBeenCalled()
+  })
+})

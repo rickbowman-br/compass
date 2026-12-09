@@ -65,20 +65,40 @@ async function checkRunnableAgent(prisma: AppPrismaClient, agent: AgentRecord | 
 }
 
 /**
+ * The agent the conversation's latest named-agent CHAT run used, or null (no such run, or the attribution column is not
+ * there yet). Scoped to the workspace; the caller still runs the usual runnable checks on whatever this returns.
+ */
+async function findConversationLastAgentId(prisma: AppPrismaClient, input: { conversationId: string; workspaceId: string }): Promise<string | null> {
+  try {
+    const run = await prisma.agentRun.findFirst({
+      where: { conversationId: input.conversationId, workspaceId: input.workspaceId, kind: "CHAT", agentId: { not: null } },
+      orderBy: { createdAt: "desc" },
+      select: { agentId: true },
+    })
+    return run?.agentId ?? null
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && (error.code === "P2022" || error.code === "P2021")) return null
+    throw error
+  }
+}
+
+/**
  * The agent a run should act as, or null for the built-in assistant (the pre-agents behaviour).
  *
- * Order: explicit pick > the user's own default > the workspace default > built-in.
+ * Order: explicit pick > the conversation's last agent > the user's own default > the workspace default > built-in.
  *
  *  - An EXPLICIT pick (`requestedAgentId`) must pass every check or the request is refused: a hand-edited agent id
  *    gets no further than a picker would. The literal {@link BUILT_IN_AGENT_SELECTION} means "the built-in agent, on
  *    purpose" and skips the defaults.
+ *  - A follow-up in an existing conversation (`conversationId`, no explicit pick) keeps the agent its latest run used, so a
+ *    turn that started as one agent does not silently continue as the default. It is treated as a default, not a pick.
  *  - A DEFAULT is only a convenience. One that is gone, suspended, no longer granted here, or not invokable by this
  *    user falls through to the next level without an error, so revoking a grant or suspending an agent can never break
  *    anyone's chat.
  */
 export async function resolveRunAgent(
   prisma: AppPrismaClient,
-  input: { userId: string; workspaceId: string; requestedAgentId?: string | null },
+  input: { userId: string; workspaceId: string; requestedAgentId?: string | null; conversationId?: string | null },
 ): Promise<AgentRecord | null> {
   if (input.requestedAgentId === BUILT_IN_AGENT_SELECTION) return null
   if (input.requestedAgentId != null) {
@@ -86,9 +106,10 @@ export async function resolveRunAgent(
     if (!checked.ok) throw checked.error
     return checked.agent
   }
+  const lastAgentId = input.conversationId ? await findConversationLastAgentId(prisma, { conversationId: input.conversationId, workspaceId: input.workspaceId }) : null
   const stored = await getStoredDefaultAgentIds(prisma, input)
-  // De-duplicated so a personal default equal to the workspace default is checked once.
-  const candidates = [...new Set([stored.userDefaultAgentId, stored.workspaceDefaultAgentId].filter((id): id is string => !!id))]
+  // De-duplicated so an agent that is also a default is checked once.
+  const candidates = [...new Set([lastAgentId, stored.userDefaultAgentId, stored.workspaceDefaultAgentId].filter((id): id is string => !!id))]
   for (const agentId of candidates) {
     const checked = await checkRunnable(prisma, { userId: input.userId, workspaceId: input.workspaceId, agentId })
     if (checked.ok) return checked.agent

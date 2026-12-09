@@ -21,6 +21,8 @@ const mockPrisma = {
   // Agent features are always on, so every turn consults the stored agent defaults (none here).
   userDefaultAgent: { findFirst: vi.fn().mockResolvedValue(null) },
   workspaceDefaultAgent: { findFirst: vi.fn().mockResolvedValue(null) },
+  // A follow-up looks up the conversation's last agent (none here).
+  agentRun: { findFirst: vi.fn().mockResolvedValue(null) },
   // ADR 0019: the route materializes the doc tree (via lib/doc-fs.ts) before every turn.
   doc: { findMany: vi.fn(), findUnique: vi.fn() },
 }
