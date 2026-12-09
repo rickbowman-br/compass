@@ -24,6 +24,8 @@ describe("checkBashCommand: ordinary development work is allowed", () => {
       "ls -la; cat README.md | grep -n compass",
       "gh pr view 12 --json title,state",
       "gh pr create --title 'Fix typo' --body 'Small fix' --base main",
+      "gh pr ready 12",
+      "gh pr ready --undo 12",
       "gh repo view rbcodelabs/compass",
       "gh api repos/rbcodelabs/compass/pulls --method GET",
       "gh api repos/rbcodelabs/compass/contents/README.md",

@@ -31,7 +31,7 @@ const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "fish"])
 
 /** gh subcommands the agent may use; everything else (release, secret, workflow, gist, repo delete, pr merge ...) is refused. */
 const GH_ALLOWED: Record<string, Set<string> | "*"> = {
-  pr: new Set(["create", "view", "list", "diff", "checkout", "status", "checks", "comment", "edit"]),
+  pr: new Set(["create", "view", "list", "diff", "checkout", "status", "checks", "comment", "edit", "ready"]),
   issue: new Set(["view", "list"]),
   repo: new Set(["view", "clone", "list"]),
   run: new Set(["list", "view"]),
