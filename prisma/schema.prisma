@@ -3034,13 +3034,19 @@ model AgentConversationParticipant {
 /// the conversation's last activity, so new activity after review needs no write to make it New again.
 /// DSQL: no FKs, no auto-updated timestamp (updatedAt is set explicitly).
 model AgentConversationReview {
-  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  conversationId String   @map("conversation_id") @db.Uuid
-  workspaceId    String   @map("workspace_id") @db.Uuid
-  userId         String   @map("user_id") @db.Uuid
-  reviewedAt     DateTime @map("reviewed_at")
-  createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @default(now()) @map("updated_at")
+  id                         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversationId             String    @map("conversation_id") @db.Uuid
+  workspaceId                String    @map("workspace_id") @db.Uuid
+  userId                     String    @map("user_id") @db.Uuid
+  reviewedAt                 DateTime  @map("reviewed_at")
+  /// Per-user dwell/view timestamp for idle-thread recap calculation, updated after dwell without clobbering on board click (migration 134).
+  lastViewedAt               DateTime? @map("last_viewed_at")
+  /// Last message ID seen on the user's previous visit; anchors unread counts and the inline timeline divider (migration 134).
+  lastViewedMessageId        String?   @map("last_viewed_message_id") @db.Uuid
+  /// Watermark of `AgentConversation.updatedAt` when the user dismissed the recap card (migration 134).
+  recapDismissedForUpdatedAt DateTime? @map("recap_dismissed_for_updated_at")
+  createdAt                  DateTime  @default(now()) @map("created_at")
+  updatedAt                  DateTime  @default(now()) @map("updated_at")
 
   conversation AgentConversation @relation(fields: [conversationId], references: [id])
 

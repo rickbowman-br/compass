@@ -19,7 +19,7 @@
 // Both reduce through lib/agent-run-stream.ts so the two views of one turn cannot
 // drift apart.
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { Archive, ArchiveRestore, CornerDownRightIcon, Clock, FileText, GitPullRequest, Loader2, Search, Sparkles, X as XIcon } from "lucide-react"
@@ -63,6 +63,8 @@ import { DecisionCard } from "@/components/agent/decision-card"
 import { ManagerNotesDisclosure } from "@/components/agent/manager-notes-disclosure"
 import { ProposedReplyCard } from "@/components/agent/proposed-reply-card"
 import { QuestionPromptCard, type QuestionAnswerSubmissionResult } from "@/components/agent/question-prompt-card"
+import { ThreadRecapCard, ThreadRecapDivider } from "@/components/agent/thread-recap-card"
+import { isDismissedLocally, writeLocalRecapDismissal, type ThreadRecapDTO } from "@/lib/agent-thread-recap"
 import { mergeChildAgentRuns, type SerializedChildAgentRun } from "@/lib/agent/child-agent-tree"
 import { AGENT_MAX_GOOGLE_RESOURCES_PER_TURN, GOOGLE_DRIVE_CONNECTOR_SLUG, googleResourcesFromPaste, type GoogleResourceRef } from "@/lib/agent-google-resources"
 import { Markdown } from "@/components/agent/markdown"
@@ -794,6 +796,16 @@ export function AgentChat({
     bottomRef.current?.scrollIntoView({ behavior: instant ? "auto" : "smooth", block: "end" })
   }, [messages, streamingText, liveToolSteps, livePlan, liveSubagents, phase])
 
+  // Idle-thread Recap card state (OPP-93 / SOL-157). Computed once per thread open against the
+  // pre-visit watermark before the dwell timer advances `lastViewedAt`.
+  const [recapState, setRecapState] = useState<{
+    conversationId: string
+    recap: ThreadRecapDTO | null
+    dismissed: boolean
+    suppressedByViewport: boolean
+  } | null>(null)
+  const recapShownAtRef = useRef<number | null>(null)
+
   // `handoffKind` is passed in rather than read from `processing` because the
   // auto-dispatch below fires from the same tick as its `setProcessing`, so this
   // closure would still see the previous value. Optimistic text only: the server
@@ -808,6 +820,11 @@ export function AgentChat({
     if (!text || sending.current) return
     // A queued message or 1-click starter leaves whatever draft is typed in the field untouched.
     if (queuedText === undefined && !starterOverride) setInput("")
+    if (activeConversationId) {
+      setRecapState((prev) =>
+        prev && prev.conversationId === activeConversationId ? { ...prev, dismissed: true } : prev,
+      )
+    }
     setMessages((m) => [...m, { id: `local-${Date.now()}`, role: "user", content: text }])
 
     // Only turn 1 of a brand-new conversation carries seedContext — never a
@@ -945,6 +962,76 @@ export function AgentChat({
   const [cancelingWakeup, setCancelingWakeup] = useState(false)
   const [wakeupNow, setWakeupNow] = useState(() => Date.now())
 
+  const emitRecapTelemetry = useCallback((event: string, detail: Record<string, unknown>) => {
+    if (typeof window === "undefined") return
+    try {
+      window.dispatchEvent(new CustomEvent("compass:recap", { detail: { event, ...detail } }))
+    } catch {
+      /* ignore telemetry dispatch failures */
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!activeConversationId || accessLost || (isRail && railActive === false)) return
+    const controller = new AbortController()
+    const qs = `workspaceId=${encodeURIComponent(workspaceId)}`
+    fetch(`/api/agent/conversations/${activeConversationId}/recap?${qs}`, { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) return
+        const body = (await res.json()) as { recap?: ThreadRecapDTO | null }
+        const recap = body.recap ?? null
+        const dismissedLocally = recap
+          ? isDismissedLocally(workspaceId, activeConversationId, recap.watermarkUpdatedAt)
+          : false
+        setRecapState({
+          conversationId: activeConversationId,
+          recap,
+          dismissed: dismissedLocally,
+          suppressedByViewport: false,
+        })
+        if (recap && !dismissedLocally) {
+          recapShownAtRef.current = Date.now()
+          emitRecapTelemetry("recap_shown", {
+            conversationId: activeConversationId,
+            source: recap.source,
+            unreadCount: recap.unreadMessageCount,
+            isStaleNotes: recap.isStaleNotes,
+          })
+        }
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [activeConversationId, workspaceId, accessLost, isRail, railActive, emitRecapTelemetry])
+
+  // Record the caller's view watermark (`lastViewedAt` + `lastViewedMessageId`) after a short dwell
+  // and again on unmount/switch, preserving the pre-visit recap already loaded for this session.
+  useEffect(() => {
+    if (!activeConversationId || accessLost || (isRail && railActive === false)) return
+    let dwelled = false
+    const recordView = () => {
+      const latestServerMessageId =
+        [...messagesRef.current].reverse().find((m) => !isLocalMessageId(m.id))?.id ?? null
+      void fetch(`/api/agent/conversations/${activeConversationId}/recap`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "view",
+          workspaceId,
+          lastViewedMessageId: latestServerMessageId,
+        }),
+        keepalive: true,
+      }).catch(() => {})
+    }
+    const timer = setTimeout(() => {
+      dwelled = true
+      recordView()
+    }, 2_000)
+    return () => {
+      clearTimeout(timer)
+      if (dwelled) recordView()
+    }
+  }, [activeConversationId, workspaceId, accessLost, isRail, railActive])
+
   const refreshInteractiveControls = useCallback(
     async (signal?: AbortSignal) => {
       if (!activeConversationId) return
@@ -1013,6 +1100,59 @@ export function AgentChat({
     () => (supervisionState && supervisionState.conversationId === activeConversationId ? supervisionState : null),
     [supervisionState, activeConversationId],
   )
+
+  const activeRecap = useMemo(() => {
+    if (!recapState || recapState.conversationId !== activeConversationId) return null
+    if (!recapState.recap || recapState.dismissed || recapState.suppressedByViewport) return null
+    if (isStreaming || pendingWakeup || archived || accessLost) return null
+    return recapState.recap
+  }, [recapState, activeConversationId, isStreaming, pendingWakeup, archived, accessLost])
+
+  // Client-side viewport guard: suppress a zero-unread, zero-action recap if the entire transcript
+  // already fits cleanly in the viewport without scrolling.
+  useEffect(() => {
+    if (!activeRecap || !activeConversationId) return
+    if (activeRecap.unreadMessageCount > 0 || activeRecap.pendingDecisionCount > 0 || activeRecap.hasProposedReply) {
+      return
+    }
+    const frame = requestAnimationFrame(() => {
+      const viewport = transcriptHostRef.current?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+      if (!viewport || viewport.clientHeight <= 0) return
+      if (viewport.scrollHeight <= viewport.clientHeight + 24) {
+        setRecapState((prev) =>
+          prev && prev.conversationId === activeConversationId ? { ...prev, suppressedByViewport: true } : prev,
+        )
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [activeRecap, activeConversationId, messages.length])
+
+  const handleDismissRecap = useCallback(() => {
+    if (!activeConversationId || !activeRecap) return
+    setRecapState((prev) =>
+      prev && prev.conversationId === activeConversationId ? { ...prev, dismissed: true } : prev,
+    )
+    writeLocalRecapDismissal(workspaceId, activeConversationId, activeRecap.watermarkUpdatedAt)
+    emitRecapTelemetry("recap_dismissed", {
+      conversationId: activeConversationId,
+      msSinceShown: recapShownAtRef.current ? Date.now() - recapShownAtRef.current : null,
+    })
+    void fetch(`/api/agent/conversations/${activeConversationId}/recap`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "dismiss",
+        workspaceId,
+        watermarkUpdatedAt: activeRecap.watermarkUpdatedAt,
+      }),
+      keepalive: true,
+    }).catch(() => {})
+  }, [activeConversationId, activeRecap, workspaceId, emitRecapTelemetry])
+
+  const handleJumpToRecapDivider = useCallback(() => {
+    const divider = transcriptHostRef.current?.querySelector<HTMLElement>('[data-testid="recap-timeline-divider"]')
+    divider?.scrollIntoView({ behavior: "smooth", block: "center" })
+  }, [])
 
   // Poll gently while streaming (so a hold-open AskUserQuestion surfaces within ~2-3s) or while a wake-up
   // timer is active (so countdown labels tick and a fired continuation run auto-attaches).
@@ -1774,7 +1914,15 @@ export function AgentChat({
               </p>
             )}
             {messages.map((m) => (
-              <MessageRow key={m.id} focused={(Boolean(focusMessageId) && m.id === focusMessageId) || m.id === highlightedMessageId} message={m} userInitials={userInitials} userId={userId} shared={shared} workspaceId={workspaceId} conversationId={activeConversationId} basePath={basePath} onInspectSubagent={selectChildRun} mentionOptions={mentionOptions} onOpenMentions={loadMentionOptions} onMessageEdited={applyMessageEdit} taskCard={taskCards[m.id]} choices={agentChoices} />
+              <Fragment key={m.id}>
+                <MessageRow focused={(Boolean(focusMessageId) && m.id === focusMessageId) || m.id === highlightedMessageId} message={m} userInitials={userInitials} userId={userId} shared={shared} workspaceId={workspaceId} conversationId={activeConversationId} basePath={basePath} onInspectSubagent={selectChildRun} mentionOptions={mentionOptions} onOpenMentions={loadMentionOptions} onMessageEdited={applyMessageEdit} taskCard={taskCards[m.id]} choices={agentChoices} />
+                {activeRecap?.lastViewedMessageId === m.id && (
+                  <ThreadRecapDivider
+                    idleDurationLabel={activeRecap.idleDurationLabel}
+                    unreadMessageCount={activeRecap.unreadMessageCount}
+                  />
+                )}
+              </Fragment>
             ))}
 
             {isStreaming && (
@@ -1870,6 +2018,28 @@ export function AgentChat({
                 {suggestion}
               </button>
             </div>
+          )}
+          {activeConversationId && activeRecap && (
+            <ThreadRecapCard
+              key={activeConversationId}
+              recap={activeRecap}
+              collapsedByDefault={pendingQuestions.length > 0}
+              compact={Boolean(
+                activeSupervision?.proposedReply ||
+                  (activeSupervision && activeSupervision.pendingDecisions.length > 0),
+              )}
+              hideProposedReplyPill={Boolean(activeSupervision?.proposedReply)}
+              hideDecisionPill={Boolean(activeSupervision && activeSupervision.pendingDecisions.length > 0)}
+              onDismiss={handleDismissRecap}
+              onJumpToUnread={handleJumpToRecapDivider}
+              onEngage={(kind) =>
+                emitRecapTelemetry("recap_engaged", {
+                  conversationId: activeConversationId,
+                  kind,
+                })
+              }
+              className="mb-2.5"
+            />
           )}
           {activeConversationId && activeSupervision?.proposedReply && (
             <ProposedReplyCard

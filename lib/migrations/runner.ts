@@ -945,6 +945,11 @@ const MIGRATIONS: readonly MigrationEntry[] = [
     name: "133_agent_harness",
     filePath: path.join(process.cwd(), "prisma/migrations/133_agent_harness/migration.sql"),
   },
+  {
+    // Per-user idle-thread recap view and dismissal watermarks: three nullable ADD COLUMNs on agent_conversation_reviews. Additive, DSQL-safe, no backfill, no index.
+    name: "134_agent_thread_recap",
+    filePath: path.join(process.cwd(), "prisma/migrations/134_agent_thread_recap/migration.sql"),
+  },
 ];
 
 const MIGRATIONS_BY_NAME = new Map(MIGRATIONS.map((migration) => [migration.name, migration]));

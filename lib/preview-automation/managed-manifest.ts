@@ -304,6 +304,8 @@ const REVIEWED_SQL_SHA256: Readonly<Record<string, string>> = {
   "132_agent_run_channels": "663b9769f13ab0efef1b95f991281e5099892b5d42f7c1eb2f790af6d44880ea",
   // Per-agent execution harness: one nullable VARCHAR(30) ADD COLUMN on agents. Additive, DSQL-safe, no backfill, no index.
   "133_agent_harness": "da0ff3131be94400ce592c1a62a2077f1670990b2b794e29b526537713ff66c9",
+  // Per-user idle-thread recap view and dismissal watermarks: three nullable ADD COLUMNs on agent_conversation_reviews. Additive, DSQL-safe, no backfill, no index.
+  "134_agent_thread_recap": "3588c0713df866d8bf4d66ff14a9866c1ef6b295629a07ed746f0bb9217f404c",
 };
 
 /**
