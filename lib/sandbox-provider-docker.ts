@@ -100,7 +100,8 @@ function parseShmSize(raw: string | undefined): string | undefined {
   if (!raw) return DEFAULT_DOCKER_SHM_SIZE
   const lower = raw.toLowerCase()
   if (lower === "default" || lower === "off" || lower === "0") return undefined
-  return raw
+  // Docker accepts a positive integer with an optional b/k/m/g suffix; anything else would fail `docker run`, so use the default.
+  return /^[1-9]\d*[bkmg]?$/i.test(raw) ? raw : DEFAULT_DOCKER_SHM_SIZE
 }
 
 function settings(env: NodeJS.ProcessEnv): Settings {

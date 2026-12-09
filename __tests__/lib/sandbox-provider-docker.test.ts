@@ -70,6 +70,14 @@ describe("docker sandbox provider: boot", () => {
     expect(box.expiresAt).toBeInstanceOf(Date)
   })
 
+  it("falls back to the default --shm-size when AGENT_SANDBOX_DOCKER_SHM_SIZE is not a valid docker size", async () => {
+    for (const bad of ["lots", "-1", "1.5g", "12 mb", "m"]) {
+      const run = fakeCli([(args) => (is("inspect")(args) ? ok(inspectJson("running")) : undefined)])
+      await createDockerSandboxProvider({ cli: run.cli, env: E({ AGENT_SANDBOX_DOCKER_SHM_SIZE: bad }) }).boot(bootOptions)
+      expect(run.calls[0].args[run.calls[0].args.indexOf("--shm-size") + 1]).toBe(DEFAULT_DOCKER_SHM_SIZE)
+    }
+  })
+
   it("supports overriding or disabling --shm-size via AGENT_SANDBOX_DOCKER_SHM_SIZE", async () => {
     const custom = fakeCli([(args) => (is("inspect")(args) ? ok(inspectJson("running")) : undefined)])
     await createDockerSandboxProvider({ cli: custom.cli, env: E({ AGENT_SANDBOX_DOCKER_SHM_SIZE: "256m" }) }).boot(bootOptions)

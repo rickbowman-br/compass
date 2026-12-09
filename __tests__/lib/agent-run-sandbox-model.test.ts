@@ -212,15 +212,25 @@ describe("ACP DEVELOPER sandbox operating brief", () => {
         expect(prompt).not.toContain("ghs_secret")
         expect(prompt).not.toContain("npm_secret")
         expect(prompt).toContain("/vercel/sandbox/repos/<repo>")
-        expect(prompt).toContain("end_turn")
-        expect(prompt).toContain("manage_task")
+        expect(prompt).toContain("overrides any earlier line saying you are notified")
+        if (harness === "antigravity") {
+          // Only Antigravity starts the loopback bridge and has manage_task (scripts/agent/acp-turn-entry.ts).
+          expect(prompt).toContain("manage_task")
+          expect(prompt).toContain("mcp_compass_bridge_call_mcp_tool")
+          expect(prompt).toContain("single-quoted HTML attributes")
+        } else {
+          expect(prompt).toContain("end_turn")
+          expect(prompt).toContain("NOT notified")
+          expect(prompt).not.toContain("manage_task")
+          expect(prompt).not.toContain("compass_bridge")
+          expect(prompt).not.toContain("single-quoted HTML attributes")
+        }
+        expect(prompt).not.toContain("/usr/local/bin/pnpm")
         expect(prompt).toContain("PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright")
         expect(prompt).toContain("--disable-dev-shm-usage")
         expect(prompt).toContain("/usr/lib/postgresql/16/bin")
         expect(prompt).toContain("/home/vercel-sandbox/pg-baked")
         expect(prompt).toContain("/opt/node/22.22.1/bin")
-        expect(prompt).toContain("mcp_compass_bridge_call_mcp_tool")
-        expect(prompt).toContain("single-quoted HTML attributes")
       }
       expect(withGithub.AGENT_SYSTEM_PROMPT).toContain("`rbcodelabs/compass`")
     }
@@ -237,7 +247,7 @@ describe("ACP DEVELOPER sandbox operating brief", () => {
   })
 
   it("omits approved repo sentence when none are provided", () => {
-    expect(acpDeveloperSandboxPrompt()).not.toContain("Approved repositories:")
-    expect(acpDeveloperSandboxPrompt(["acme/web"])).toContain("Approved repositories: `acme/web`.")
+    expect(acpDeveloperSandboxPrompt("antigravity")).not.toContain("Approved repositories:")
+    expect(acpDeveloperSandboxPrompt("antigravity", ["acme/web"])).toContain("Approved repositories: `acme/web`.")
   })
 })
