@@ -420,6 +420,7 @@ const KNOWN_PRISMA_CREATE_SITES: Record<string, number> = {
   "__tests__/okr-reorder.integration.test.ts": 2, // reorder fixtures scoped to the disposable workspace created by the suite
   "__tests__/opportunity-export-bundle.integration.test.ts": 4, // objective + two scope solutions (workspaceId derived from the created workspace/opportunity row) + one sibling solution under a sibling opportunity
   "__tests__/opportunity-export-scope.integration.test.ts": 4, // objective + two scope solutions (workspaceId derived from the created workspace/opportunity row) + one sibling solution under a sibling opportunity
+  "__tests__/opportunity-import.integration.test.ts": 3, // source objective + source solution + destination objective (each workspaceId derived from the created workspace/opportunity row)
   "__tests__/preview-automation-qa/postgres-integration.test.ts": 1,
   "__tests__/workspace-export-coverage.integration.test.ts": 2, // solution + objective fixtures for the round trip, each created with the fixture workspace's id
   "__tests__/workspace-export.integration.test.ts": 1, // one solution fixture for the round trip, created with the fixture workspace's id
@@ -435,6 +436,7 @@ const KNOWN_PRISMA_CREATE_SITES: Record<string, number> = {
   "e2e/functional/specs/portal-home-internal-widgets.spec.ts": 1, // objective fixture uses the exact seeded workspace row
   "lib/opportunity-batch-create.ts": 1, // the shared Solution create core; workspaceId comes from the authorized workspace
   "lib/rest/execute.ts": 1,
+  "lib/workspace-export/opportunity-import.ts": 1, // scoped Opportunity import: Solution workspaceId derived from the newly created Opportunity row in the authorized destination workspace
   "scripts/seed-demo-intro.ts": 4, // demo-video sample data: every objective/solution create sets workspaceId
 };
 const KNOWN_RAW_INSERT_SITES: Record<string, number> = {

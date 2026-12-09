@@ -33,6 +33,8 @@ import {
 } from "@/lib/workspace-export/opportunity-export-scope"
 import { isSafeStoragePath } from "@/lib/workspace-export/path-confinement"
 import { delegateFor, modelHasId } from "@/lib/workspace-export/scope"
+import { parseSelectOptions, resolveEffectiveOptions } from "@/lib/shared-field-options"
+import type { SelectOption } from "@/lib/types"
 
 export const SCOPED_BUNDLE_FORMAT_VERSION = 2
 export const SCOPED_BUNDLE_KIND = "SCOPED_OPPORTUNITY" as const
@@ -98,6 +100,28 @@ export type ScopedBlobManifestEntry = {
   externalUrl?: string | null
 }
 
+export type ScopedCustomFieldSchema = {
+  id: string
+  name: string
+  objectType: string
+  fieldType: string
+  required: boolean
+  order: number
+  /** Effective picklist options (from sharedOptionSet when attached, else local options). */
+  options: SelectOption[]
+  sharedOptionSet: {
+    id: string
+    name: string
+    options: SelectOption[]
+  } | null
+}
+
+export type ScopedSquadSchema = {
+  id: string
+  name: string
+  color: string
+}
+
 export type ScopedOpportunityBundleManifest = {
   formatVersion: typeof SCOPED_BUNDLE_FORMAT_VERSION
   bundleKind: typeof SCOPED_BUNDLE_KIND
@@ -114,6 +138,10 @@ export type ScopedOpportunityBundleManifest = {
   }
   counts: Record<string, number>
   outOfScope: OutOfScopeReference[]
+  /** Schema descriptors for CustomFieldDefinitions referenced by included CustomFieldValues (ASM-12). */
+  customFieldSchemas?: ScopedCustomFieldSchema[]
+  /** Schema descriptors for Squads referenced by the included Opportunity (for map/create resolution). */
+  squadSchemas?: ScopedSquadSchema[]
   referencingTaskCount: number
   users: { id: string; email: string; name: string | null }[]
   scoringModels: { id: string; organizationId: string }[]
@@ -888,6 +916,52 @@ export async function* exportOpportunityBundleChunks(
   const blobsIndexSha256 = sha256Hex(JSON.stringify(blobManifest))
   const packedBlobCount = blobManifest.filter((b) => b.status === "PACKED").length
 
+  // Describe out-of-scope CustomFieldDefinitions (+ SharedFieldOptionSets) and Squads so Phase 3
+  // import can validate type/option-set compatibility (ASM-12) and support create/map resolutions.
+  const outOfScopeFieldIds = [
+    ...new Set(scope.outOfScope.filter((r) => r.model === "CustomFieldDefinition").map((r) => r.id)),
+  ].sort()
+  const customFieldSchemas: ScopedCustomFieldSchema[] = []
+  if (outOfScopeFieldIds.length > 0) {
+    const defs = await client.customFieldDefinition.findMany({
+      where: { id: { in: outOfScopeFieldIds }, workspaceId },
+      include: { sharedOptionSet: true },
+      orderBy: { id: "asc" },
+    })
+    for (const def of defs) {
+      customFieldSchemas.push({
+        id: def.id,
+        name: def.name,
+        objectType: def.objectType,
+        fieldType: def.fieldType,
+        required: def.required,
+        order: def.order,
+        options: resolveEffectiveOptions(def),
+        sharedOptionSet: def.sharedOptionSet
+          ? {
+              id: def.sharedOptionSet.id,
+              name: def.sharedOptionSet.name,
+              options: parseSelectOptions(def.sharedOptionSet.options),
+            }
+          : null,
+      })
+    }
+  }
+
+  const outOfScopeSquadIds = [
+    ...new Set(scope.outOfScope.filter((r) => r.model === "Squad").map((r) => r.id)),
+  ].sort()
+  const squadSchemas: ScopedSquadSchema[] = []
+  if (outOfScopeSquadIds.length > 0) {
+    const squads = await client.squad.findMany({
+      where: { id: { in: outOfScopeSquadIds }, workspaceId },
+      orderBy: { id: "asc" },
+    })
+    for (const sq of squads) {
+      squadSchemas.push({ id: sq.id, name: sq.name, color: sq.color })
+    }
+  }
+
   const manifest: ScopedOpportunityBundleManifest = {
     formatVersion: SCOPED_BUNDLE_FORMAT_VERSION,
     bundleKind: SCOPED_BUNDLE_KIND,
@@ -904,6 +978,8 @@ export async function* exportOpportunityBundleChunks(
     },
     counts,
     outOfScope: scope.outOfScope,
+    customFieldSchemas,
+    squadSchemas,
     referencingTaskCount: scope.referencingTaskCount,
     users,
     scoringModels,

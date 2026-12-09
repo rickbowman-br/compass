@@ -63,6 +63,7 @@ const GENERIC_DELEGATE_WRITERS: Record<string, { hooked: boolean; reason: string
 const VALUE_WRITE_SITES: Record<string, { writes: number; hooked: boolean; reason?: string }> = {
   "lib/custom-field-value-write.ts": { writes: 1, hooked: true },
   "lib/custom-field-inheritance.ts": { writes: 1, hooked: false, reason: "the inserter itself: insert-only fill of ROADMAP_ITEM targets" },
+  "lib/workspace-export/opportunity-import.ts": { writes: 1, hooked: false, reason: "creates custom field values on newly imported Opportunity/Solution/Experiment UUIDs inside the import transaction; no linked RoadmapItems exist to inherit from" },
   "app/[orgSlug]/[workspaceSlug]/roadmap/actions.ts": { writes: 1, hooked: false, reason: "swimlane assignment writes a ROADMAP_ITEM field, which is only ever a rule target, never a source (OPPORTUNITY/SOLUTION)" },
 }
 
