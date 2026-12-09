@@ -22,7 +22,7 @@
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { Archive, ArchiveRestore, CornerDownRightIcon, Clock, FileText, GitPullRequest, Loader2, Search, Sparkles, X as XIcon } from "lucide-react"
+import { Archive, ArchiveRestore, CornerDownRightIcon, Clock, FileText, GitPullRequest, HelpCircle, Loader2, Search, Sparkles, X as XIcon } from "lucide-react"
 import { fetchArchivedConversations, setConversationArchived, type ArchivedConversation } from "@/lib/agent-archive-client"
 import { Button } from "@/components/ui/button"
 import {
@@ -680,6 +680,15 @@ export function AgentChat({
   // Set by a thread switch, read once by the scroll effect below. Declared before both effects so the compiler sees it before the first mutation.
   const jumpToBottom = useRef(false)
   const transcriptHostRef = useRef<HTMLDivElement>(null)
+  // True while the reader is at (or near) the end of the transcript. Updated from scroll events only, so content growing
+  // below the reader (a question card arriving) does not flip it. Starts true: a freshly loaded thread jumps to the end.
+  const pinnedToBottomRef = useRef(true)
+  // Set to the pending-question id key once the question card has been dealt with (scrolled to, or deliberately left
+  // alone because the reader is elsewhere). While set, the end-of-transcript scroll must not yank a reader who is not
+  // pinned to the bottom, otherwise block:"end" would pull a tall card past its first questions.
+  const questionHandledKeyRef = useRef<string | null>(null)
+  // Set by the footer "Question waiting" chip when a child run is open: the next return to the main transcript lands on the card.
+  const revealQuestionRef = useRef(false)
 
   // Comment-origin deep link: scroll the linked message into view once it is rendered, once per (conversation, message).
   const focusDoneRef = useRef<string | null>(null)
@@ -787,7 +796,13 @@ export function AgentChat({
   useEffect(() => {
     const instant = jumpToBottom.current
     jumpToBottom.current = false
+    if (instant) {
+      pinnedToBottomRef.current = true
+      questionHandledKeyRef.current = null
+    }
     if (transcriptHostRef.current?.classList.contains("hidden")) return
+    // A pending question has been shown and the reader is working through it (or reading elsewhere): do not scroll away.
+    if (questionHandledKeyRef.current && !pinnedToBottomRef.current) return
     // Declared after the focus effect, so on the commit that scrolled to a linked message this runs second: skip it.
     const hold = focusHoldRef.current
     if (hold) {
@@ -1097,11 +1112,6 @@ export function AgentChat({
     () => pendingQuestions.map((q) => q.id).join(","),
     [pendingQuestions],
   )
-  useEffect(() => {
-    if (!pendingQuestionIdsKey) return
-    if (transcriptHostRef.current?.classList.contains("hidden")) return
-    questionPromptRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" })
-  }, [pendingQuestionIdsKey])
   const pendingWakeup = useMemo(
     () => (wakeupState && wakeupState.conversationId === activeConversationId ? wakeupState.wakeup : null),
     [wakeupState, activeConversationId],
@@ -1219,6 +1229,17 @@ export function AgentChat({
     [childAgentRuns, rawSelectedChildId],
   )
 
+  /**
+   * Scroll the question card to the top of the transcript and, unless the reader has a half-typed message, move focus onto
+   * it so it is announced and keyboard-reachable.
+   */
+  const revealQuestionCard = useCallback((behavior: ScrollBehavior) => {
+    const el = questionPromptRef.current
+    if (!el) return
+    el.scrollIntoView?.({ behavior, block: "start" })
+    if (!composerRef.current?.value.trim()) el.focus({ preventScroll: true })
+  }, [])
+
   const selectChildRun = useCallback(
     (nextId: string | null) => {
       const resolvedId = nextId
@@ -1237,17 +1258,63 @@ export function AgentChat({
       setSelectedChildState({ conversationId: activeConversationId, childRunId: resolvedId })
       if (resolvedId === null) {
         const saved = savedMainScrollRef.current
-        if (saved && saved.conversationId === activeConversationId) {
-          requestAnimationFrame(() => {
-            const viewport = transcriptHostRef.current?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
-            if (!viewport) return
-            viewport.scrollTop = saved.atBottom ? viewport.scrollHeight : saved.scrollTop
-          })
-        }
+        requestAnimationFrame(() => {
+          // Returning because of the "Question waiting" chip: land on the card instead of the old scroll position.
+          if (revealQuestionRef.current) {
+            revealQuestionRef.current = false
+            revealQuestionCard("auto")
+            return
+          }
+          if (!saved || saved.conversationId !== activeConversationId) return
+          const viewport = transcriptHostRef.current?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+          if (!viewport) return
+          viewport.scrollTop = saved.atBottom ? viewport.scrollHeight : saved.scrollTop
+        })
       }
     },
-    [activeConversationId, childAgentRuns, rawSelectedChildId],
+    [activeConversationId, childAgentRuns, rawSelectedChildId, revealQuestionCard],
   )
+
+  // A blocking question needs the reader. Bring the card into view once per set of pending questions, but cooperate with
+  // the other scrollers: never while a child run hides the transcript (the footer chip covers that), never on top of a
+  // deep-linked message the reader is looking at, and only when the reader is pinned to the bottom (otherwise the chip
+  // below is the signal and we leave their scroll position alone).
+  useEffect(() => {
+    if (!pendingQuestionIdsKey) {
+      questionHandledKeyRef.current = null
+      return
+    }
+    if (selectedChildRun) return
+    if (questionHandledKeyRef.current === pendingQuestionIdsKey) return
+    questionHandledKeyRef.current = pendingQuestionIdsKey
+    const hold = focusHoldRef.current
+    if (hold && hold.key === focusKeyRef.current) return
+    if (!pinnedToBottomRef.current) return
+    revealQuestionCard("smooth")
+  }, [pendingQuestionIdsKey, selectedChildRun, revealQuestionCard])
+
+  // Whether the question card currently intersects the transcript viewport; drives the footer chip.
+  const [questionInView, setQuestionInView] = useState(true)
+  useEffect(() => {
+    // Without an observer (or a question) questionInView just keeps its last value; the chip is only rendered while a
+    // question is pending, and the observer reports the card's real state as soon as it attaches.
+    if (!pendingQuestionIdsKey || typeof IntersectionObserver === "undefined") return
+    const card = questionPromptRef.current
+    const root = transcriptHostRef.current?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null
+    if (!card) return
+    const observer = new IntersectionObserver(([entry]) => setQuestionInView(entry.isIntersecting), { root })
+    observer.observe(card)
+    return () => observer.disconnect()
+  }, [pendingQuestionIdsKey, selectedChildRun])
+
+  const jumpToQuestion = useCallback(() => {
+    if (selectedChildRun) {
+      revealQuestionRef.current = true
+      selectChildRun(null)
+      return
+    }
+    revealQuestionCard("smooth")
+  }, [selectedChildRun, selectChildRun, revealQuestionCard])
 
   const [sidebarTeamRequest, setSidebarTeamRequest] = useState<{ conversationId: string; nonce: number } | null>(null)
   const effectiveTeamRequest = useMemo(() => {
@@ -1867,6 +1934,11 @@ export function AgentChat({
           ref={transcriptHostRef}
           data-testid="main-conversation-pane"
           className={cn("flex min-h-0 flex-1 flex-col", selectedChildRun && "hidden")}
+          onScrollCapture={(e) => {
+            const el = e.target as HTMLElement
+            if (el.dataset?.slot !== "scroll-area-viewport") return
+            pinnedToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 80
+          }}
         >
         {activeConversationId && !accessLost && (
           <AgentThreadLineage
@@ -1998,7 +2070,14 @@ export function AgentChat({
               </div>
             )}
             {pendingQuestions.length > 0 && (
-              <div ref={questionPromptRef}>
+              <div
+                ref={questionPromptRef}
+                role="group"
+                aria-label="Question waiting for your answer"
+                tabIndex={-1}
+                data-testid="chat-question-prompt-host"
+                className="rounded-xl pl-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              >
                 <QuestionPromptCard
                   questions={pendingQuestions}
                   onAnswered={(result: QuestionAnswerSubmissionResult) => {
@@ -2040,7 +2119,30 @@ export function AgentChat({
           {/* Bounded scroll container so supervision cards above the composer never
               clip the composer below (QuestionPromptCard lives in the main transcript
               ScrollArea so multi-question prompts scroll naturally on mobile and desktop). */}
-          <div className="max-h-[45vh] overflow-y-auto overscroll-contain">
+          {/* Polite announcement for screen readers; the card itself is also focused when it appears. */}
+          <div role="status" aria-live="polite" className="sr-only">
+            {pendingQuestions.length > 0
+              ? `${pendingQuestions.length === 1 ? "A question is" : `${pendingQuestions.length} questions are`} waiting for your answer.`
+              : ""}
+          </div>
+          {pendingQuestions.length > 0 && (selectedChildRun || !questionInView) && (
+            <div className="mx-auto mb-2 flex w-full max-w-3xl">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                data-testid="chat-question-waiting-chip"
+                aria-label={selectedChildRun ? "Question waiting in the main conversation. Go to question." : "Question waiting. Go to question."}
+                onClick={jumpToQuestion}
+              >
+                <HelpCircle aria-hidden="true" className="text-status-warning" />
+                Question waiting
+              </Button>
+            </div>
+          )}
+          {/* dvh, not vh: on iOS the keyboard shrinks the dynamic viewport. overflow-y-auto forces overflow-x to clip, so the
+              -mx-1/px-1 (and -my-1/py-1) gutter keeps focus rings and shadows of the cards inside the clip box. */}
+          <div className="-mx-1 -my-1 max-h-[45dvh] overflow-y-auto overscroll-contain px-1 py-1">
             {suggestion && !input.trim() && !composerDisabled && !isStreaming && (
               <div className="mx-auto mb-2 flex w-full max-w-3xl">
                 <button

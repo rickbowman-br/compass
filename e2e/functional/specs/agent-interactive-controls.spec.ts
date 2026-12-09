@@ -9,6 +9,32 @@ import { randomUUID } from "node:crypto";
  */
 const S = "compass_dev";
 
+/** Wait until a scroll container has stopped moving (a smooth scrollIntoView may still be in flight). */
+async function waitForScrollIdle(viewport: import("@playwright/test").Locator) {
+  let last = Number.NaN;
+  let stableFor = 0;
+  await expect
+    .poll(
+      async () => {
+        const top = await viewport.evaluate((el) => el.scrollTop);
+        stableFor = top === last ? stableFor + 1 : 0;
+        last = top;
+        return stableFor;
+      },
+      { intervals: [100], timeout: 10_000 },
+    )
+    .toBeGreaterThanOrEqual(4);
+}
+
+/** The composer must be fully inside the viewport: top >= 0 and bottom <= viewport height. */
+async function expectComposerInView(page: import("@playwright/test").Page, composer: import("@playwright/test").Locator) {
+  const vh = page.viewportSize()?.height ?? 0;
+  const box = await composer.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.y).toBeGreaterThanOrEqual(0);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(vh);
+}
+
 test("Awaiting and Waiting board columns, inline and chat QuestionPromptCard answers, and 1-click ScheduleWakeup cancellation", async ({
   page,
   base,
@@ -439,11 +465,14 @@ test("Tall multi-question AskUserQuestion renders inside the transcript ScrollAr
 
     // Composer stays pinned inside the desktop viewport (never pushed off-screen).
     const composer = page.getByRole("textbox").last();
-    const desktopComposerBox = await composer.boundingBox();
-    expect(desktopComposerBox).not.toBeNull();
-    expect((desktopComposerBox?.y ?? 0) + (desktopComposerBox?.height ?? 0)).toBeLessThanOrEqual(900);
+    await expectComposerInView(page, composer);
 
-    // Scroll to the bottom of the transcript viewport and confirm Submit answers is visible on desktop.
+    // The card is announced as a labelled group and takes focus when it appears.
+    await expect(mainPane.getByRole("group", { name: "Question waiting for your answer" })).toBeFocused();
+
+    // Scroll to the bottom of the transcript viewport and confirm Submit answers is visible on desktop. Let the
+    // smooth scroll that revealed the card finish first, otherwise it overwrites this assignment.
+    await waitForScrollIdle(scrollViewport);
     await scrollViewport.evaluate((el) => {
       el.scrollTop = el.scrollHeight;
     });
@@ -460,9 +489,20 @@ test("Tall multi-question AskUserQuestion renders inside the transcript ScrollAr
     expect(mobileMetrics.scrollHeight).toBeGreaterThan(mobileMetrics.clientHeight);
 
     // Composer remains inside the mobile viewport as well.
-    const mobileComposerBox = await composer.boundingBox();
-    expect(mobileComposerBox).not.toBeNull();
-    expect((mobileComposerBox?.y ?? 0) + (mobileComposerBox?.height ?? 0)).toBeLessThanOrEqual(844);
+    await expectComposerInView(page, composer);
+
+    // Scrolled away from the card, a "Question waiting" chip in the footer jumps back to it.
+    await waitForScrollIdle(scrollViewport);
+    await scrollViewport.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    const chip = page.getByTestId("chat-question-waiting-chip");
+    await expect(chip).toBeVisible();
+    await expectComposerInView(page, composer);
+    await chip.click();
+    await waitForScrollIdle(scrollViewport);
+    await expect(chip).toHaveCount(0);
+    await expect(mainPane.getByTestId("chat-question-prompt-host")).toBeInViewport();
 
     // Select an answer for all 4 questions (scrolling naturally within the transcript area on mobile) and submit.
     for (let qi = 0; qi < questionIds.length; qi++) {
@@ -474,6 +514,7 @@ test("Tall multi-question AskUserQuestion renders inside the transcript ScrollAr
 
     await submitBtn.scrollIntoViewIfNeeded();
     await expect(submitBtn).toBeInViewport();
+    await expectComposerInView(page, composer);
     await page.screenshot({ path: test.info().outputPath("08-tall-question-mobile.png"), fullPage: false });
 
     await submitBtn.click();
@@ -487,6 +528,97 @@ test("Tall multi-question AskUserQuestion renders inside the transcript ScrollAr
     expect(rows.every((r) => r.status === "ANSWERED")).toBe(true);
   } finally {
     await pool.query(`DELETE FROM "${S}".agent_inbox_items WHERE conversation_id = $1`, [convId]).catch(() => {});
+    await pool.query(`DELETE FROM "${S}".agent_runs WHERE conversation_id = $1`, [convId]).catch(() => {});
+    await pool.query(`DELETE FROM "${S}".agent_messages WHERE conversation_id = $1`, [convId]).catch(() => {});
+    await pool.query(`DELETE FROM "${S}".agent_conversations WHERE id = $1`, [convId]).catch(() => {});
+    await pool.end();
+  }
+});
+
+test("A pending question stays reachable from the footer chip while a child sub-agent run hides the main transcript", async ({
+  page,
+  base,
+}) => {
+  test.setTimeout(120_000);
+  const pool = new pg.Pool({ connectionString: isolatedE2EConnectionString() });
+  const suffix = randomUUID().slice(0, 8);
+  const convId = randomUUID();
+  const runId = randomUUID();
+  const childRunId = randomUUID();
+  const questionId = randomUUID();
+
+  try {
+    const {
+      rows: [ids],
+    } = await pool.query<{ workspace_id: string; owner_id: string }>(
+      `SELECT w.id AS workspace_id,
+              (SELECT id FROM "${S}".users WHERE email = 'dev@localhost.dev') AS owner_id
+         FROM "${S}".workspaces w
+         JOIN "${S}".organizations o ON o.id = w.organization_id
+        WHERE o.slug = 'e2e-test-org' AND w.slug = 'e2e-workspace'`,
+    );
+    const workspaceId = ids.workspace_id;
+    const userId = ids.owner_id;
+
+    await pool.query(
+      `INSERT INTO "${S}".agent_conversations (id, workspace_id, user_id, title, summary, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, NOW() - interval '5 minutes', NOW() - interval '20 seconds')`,
+      [convId, workspaceId, userId, `Question behind child run ${suffix}`, "Waiting on one question while a sub-agent is open."],
+    );
+    await pool.query(
+      `INSERT INTO "${S}".agent_messages (id, conversation_id, role, content, author_user_id, created_at)
+       VALUES ($1, $2, 'user', 'Investigate the rollout and ask me if you need a decision.', $3, NOW() - interval '4 minutes'),
+              ($4, $2, 'assistant', 'I delegated a sub-agent and need one decision from you.', NULL, NOW() - interval '20 seconds')`,
+      [randomUUID(), convId, userId, randomUUID()],
+    );
+    await pool.query(
+      `INSERT INTO "${S}".agent_runs
+         (id, conversation_id, workspace_id, user_id, status, substatus, current_activity, worker_token_hash, last_heartbeat_at, deadline_at, status_changed_at)
+       VALUES ($1, $2, $3, $4, 'RUNNING', 'AWAITING_QUESTION', 'Waiting for your answer', $5, NOW(), NOW() + interval '25 minutes', NOW() - interval '20 seconds')`,
+      [runId, convId, workspaceId, userId, randomUUID().replaceAll("-", "").padEnd(64, "9")],
+    );
+    await pool.query(
+      `INSERT INTO "${S}".agent_child_runs
+         (id, conversation_id, run_id, workspace_id, native_agent_id, role, description, status, step_count, started_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, 'Explore', 'Survey the rollout gates', 'RUNNING', 0, NOW() - interval '1 minute', NOW())`,
+      [childRunId, convId, runId, workspaceId, `native-${suffix}`],
+    );
+    await pool.query(
+      `INSERT INTO "${S}".agent_inbox_items
+         (id, workspace_id, conversation_id, recipient_user_id, source_conversation_id, run_id, native_tool_use_id,
+          kind, header, question, options_json, multi_select, allow_other, status, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $3, $5, 'child-hidden-ask', 'QUESTION', 'Gate', $6, $7, false, true, 'PENDING', NOW() - interval '20 seconds', NOW() - interval '20 seconds')`,
+      [
+        questionId,
+        workspaceId,
+        convId,
+        userId,
+        runId,
+        `Which gate should ship first ${suffix}?`,
+        JSON.stringify([{ label: "Gate A", description: "Ship A" }, { label: "Gate B", description: "Ship B" }]),
+      ],
+    );
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${base}/agent?c=${convId}&child=${childRunId}`);
+
+    const mainPane = page.getByTestId("main-conversation-pane");
+    const chip = page.getByTestId("chat-question-waiting-chip");
+    // The child run is open, so the main transcript (and the card inside it) is hidden; the chip is the signal.
+    await expect(chip).toBeVisible({ timeout: 20_000 });
+    await expect(mainPane).toBeHidden();
+    await expectComposerInView(page, page.getByRole("textbox").last());
+
+    await chip.click();
+    await expect(mainPane).toBeVisible();
+    const host = mainPane.getByTestId("chat-question-prompt-host");
+    await expect(host).toBeInViewport();
+    await expect(mainPane.getByTestId("chat-question-prompt")).toContainText(`Which gate should ship first ${suffix}?`);
+    await expect(chip).toHaveCount(0);
+    await expectComposerInView(page, page.getByRole("textbox").last());
+  } finally {
+    await pool.query(`DELETE FROM "${S}".agent_inbox_items WHERE conversation_id = $1`, [convId]).catch(() => {});
+    await pool.query(`DELETE FROM "${S}".agent_child_runs WHERE conversation_id = $1`, [convId]).catch(() => {});
     await pool.query(`DELETE FROM "${S}".agent_runs WHERE conversation_id = $1`, [convId]).catch(() => {});
     await pool.query(`DELETE FROM "${S}".agent_messages WHERE conversation_id = $1`, [convId]).catch(() => {});
     await pool.query(`DELETE FROM "${S}".agent_conversations WHERE id = $1`, [convId]).catch(() => {});
