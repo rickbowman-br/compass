@@ -609,6 +609,7 @@ export function AgentChat({
   })
   const { phase, streamingText, liveToolSteps, livePlan, planVersion, liveSubagents, error, setError, suggestion, clearSuggestion, activeRun, isStreaming, cancelRun, attachToRun, abortViewers, reset: resetTurn, sending, start: startTurn } = turn
   const bottomRef = useRef<HTMLDivElement>(null)
+  const questionPromptRef = useRef<HTMLDivElement>(null)
   /** Who is in this conversation; null until loaded, or when unavailable. */
   const [roster, setRoster] = useState<Roster | null>(null)
   /** Set once the server says this conversation is no longer ours (left, or removed). */
@@ -1092,6 +1093,15 @@ export function AgentChat({
         : [],
     [questionState, activeConversationId],
   )
+  const pendingQuestionIdsKey = useMemo(
+    () => pendingQuestions.map((q) => q.id).join(","),
+    [pendingQuestions],
+  )
+  useEffect(() => {
+    if (!pendingQuestionIdsKey) return
+    if (transcriptHostRef.current?.classList.contains("hidden")) return
+    questionPromptRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" })
+  }, [pendingQuestionIdsKey])
   const pendingWakeup = useMemo(
     () => (wakeupState && wakeupState.conversationId === activeConversationId ? wakeupState.wakeup : null),
     [wakeupState, activeConversationId],
@@ -1987,6 +1997,31 @@ export function AgentChat({
                 <LinkedObjectsCard key={activeConversationId ?? "none"} items={linkedObjects} orgSlug={orgSlug} workspaceSlug={workspaceSlug} />
               </div>
             )}
+            {pendingQuestions.length > 0 && (
+              <div ref={questionPromptRef}>
+                <QuestionPromptCard
+                  questions={pendingQuestions}
+                  onAnswered={(result: QuestionAnswerSubmissionResult) => {
+                    void refreshInteractiveControls()
+                    void reconcile(true)
+                    if (result.delivery === "continuation_run" && result.runId && activeConversationId) {
+                      void (async () => {
+                        try {
+                          const res = await fetch(
+                            `/api/agent/conversations/${activeConversationId}/run?workspaceId=${encodeURIComponent(workspaceId)}`,
+                          )
+                          if (!res.ok) return
+                          const body = (await res.json()) as { run: SerializedRun | null }
+                          if (body.run && !body.run.done) void attachToRun(body.run)
+                        } catch {
+                          /* best-effort stream attach */
+                        }
+                      })()
+                    }
+                  }}
+                />
+              </div>
+            )}
             <div ref={bottomRef} />
           </div>
         </ScrollArea>
@@ -2002,163 +2037,144 @@ export function AgentChat({
         )}
 
         <div className={`border-t border-default bg-surface-panel ${isRail ? "p-3" : "p-3 sm:p-4"}`}>
-          {suggestion && !input.trim() && !composerDisabled && !isStreaming && (
-            <div className="mx-auto mb-2 flex w-full max-w-3xl">
-              <button
-                type="button"
-                data-testid="agent-prompt-suggestion"
-                className="max-w-full truncate rounded-full border border-default bg-surface-inset px-3 py-1 text-left text-sm text-text-subtle hover:bg-surface-interactive hover:text-text-primary"
-                title="Use this suggested reply"
-                onClick={() => {
-                  setInput(suggestion)
-                  clearSuggestion()
+          {/* Bounded scroll container so supervision cards above the composer never
+              clip the composer below (QuestionPromptCard lives in the main transcript
+              ScrollArea so multi-question prompts scroll naturally on mobile and desktop). */}
+          <div className="max-h-[45vh] overflow-y-auto overscroll-contain">
+            {suggestion && !input.trim() && !composerDisabled && !isStreaming && (
+              <div className="mx-auto mb-2 flex w-full max-w-3xl">
+                <button
+                  type="button"
+                  data-testid="agent-prompt-suggestion"
+                  className="max-w-full truncate rounded-full border border-default bg-surface-inset px-3 py-1 text-left text-sm text-text-subtle hover:bg-surface-interactive hover:text-text-primary"
+                  title="Use this suggested reply"
+                  onClick={() => {
+                    setInput(suggestion)
+                    clearSuggestion()
+                    composerRef.current?.focus()
+                  }}
+                >
+                  {suggestion}
+                </button>
+              </div>
+            )}
+            {activeConversationId && activeRecap && (
+              <ThreadRecapCard
+                key={activeConversationId}
+                recap={activeRecap}
+                collapsedByDefault={pendingQuestions.length > 0}
+                compact={Boolean(
+                  activeSupervision?.proposedReply ||
+                    (activeSupervision && activeSupervision.pendingDecisions.length > 0),
+                )}
+                hideProposedReplyPill={Boolean(activeSupervision?.proposedReply)}
+                hideDecisionPill={Boolean(activeSupervision && activeSupervision.pendingDecisions.length > 0)}
+                onDismiss={handleDismissRecap}
+                onJumpToUnread={handleJumpToRecapDivider}
+                onEngage={(kind) =>
+                  emitRecapTelemetry("recap_engaged", {
+                    conversationId: activeConversationId,
+                    kind,
+                  })
+                }
+                className="mb-2.5"
+              />
+            )}
+            {activeConversationId && activeSupervision?.proposedReply && (
+              <ProposedReplyCard
+                workspaceId={workspaceId}
+                conversationId={activeConversationId}
+                proposedReply={activeSupervision.proposedReply}
+                now={wakeupNow}
+                className="mb-2.5"
+                onEditInChat={(text) => {
+                  setInput(text)
                   composerRef.current?.focus()
                 }}
-              >
-                {suggestion}
-              </button>
-            </div>
-          )}
-          {activeConversationId && activeRecap && (
-            <ThreadRecapCard
-              key={activeConversationId}
-              recap={activeRecap}
-              collapsedByDefault={pendingQuestions.length > 0}
-              compact={Boolean(
-                activeSupervision?.proposedReply ||
-                  (activeSupervision && activeSupervision.pendingDecisions.length > 0),
-              )}
-              hideProposedReplyPill={Boolean(activeSupervision?.proposedReply)}
-              hideDecisionPill={Boolean(activeSupervision && activeSupervision.pendingDecisions.length > 0)}
-              onDismiss={handleDismissRecap}
-              onJumpToUnread={handleJumpToRecapDivider}
-              onEngage={(kind) =>
-                emitRecapTelemetry("recap_engaged", {
-                  conversationId: activeConversationId,
-                  kind,
-                })
-              }
-              className="mb-2.5"
-            />
-          )}
-          {activeConversationId && activeSupervision?.proposedReply && (
-            <ProposedReplyCard
-              workspaceId={workspaceId}
-              conversationId={activeConversationId}
-              proposedReply={activeSupervision.proposedReply}
-              now={wakeupNow}
-              className="mb-2.5"
-              onEditInChat={(text) => {
-                setInput(text)
-                composerRef.current?.focus()
-              }}
-              onApproved={(result) => {
-                void refreshInteractiveControls()
-                void reconcile(true)
-                if (result.runId) {
-                  void (async () => {
-                    try {
-                      const res = await fetch(
-                        `/api/agent/conversations/${activeConversationId}/run?workspaceId=${encodeURIComponent(workspaceId)}`,
-                      )
-                      if (!res.ok) return
-                      const body = (await res.json()) as { run: SerializedRun | null }
-                      if (body.run && !body.run.done) void attachToRun(body.run)
-                    } catch {
-                      /* best-effort stream attach */
-                    }
-                  })()
-                }
-              }}
-              onDiscarded={() => {
-                void refreshInteractiveControls()
-              }}
-            />
-          )}
-          {activeConversationId && activeSupervision && activeSupervision.pendingDecisions.length > 0 && (
-            <DecisionCard
-              conversationId={activeConversationId}
-              decisions={activeSupervision.pendingDecisions}
-              className="mb-2.5"
-              onAnswered={() => {
-                void refreshInteractiveControls()
-                void reconcile(true)
-              }}
-              onDismissed={() => {
-                void refreshInteractiveControls()
-              }}
-            />
-          )}
-          {activeConversationId && activeSupervision?.managerNotes && (
-            <ManagerNotesDisclosure
-              notes={activeSupervision.managerNotes}
-              now={wakeupNow}
-              className="mb-2.5"
-            />
-          )}
-          {pendingQuestions.length > 0 && (
-            <QuestionPromptCard
-              questions={pendingQuestions}
-              className="mb-2.5"
-              onAnswered={(result: QuestionAnswerSubmissionResult) => {
-                void refreshInteractiveControls()
-                void reconcile(true)
-                if (result.delivery === "continuation_run" && result.runId && activeConversationId) {
-                  void (async () => {
-                    try {
-                      const res = await fetch(
-                        `/api/agent/conversations/${activeConversationId}/run?workspaceId=${encodeURIComponent(workspaceId)}`,
-                      )
-                      if (!res.ok) return
-                      const body = (await res.json()) as { run: SerializedRun | null }
-                      if (body.run && !body.run.done) void attachToRun(body.run)
-                    } catch {
-                      /* best-effort stream attach */
-                    }
-                  })()
-                }
-              }}
-            />
-          )}
-          {pendingWakeup && !isStreaming && pendingQuestions.length === 0 && activeConversationId && (
-            <div
-              data-testid="chat-wakeup-banner"
-              className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-border-default bg-surface-inset px-3 py-2 text-xs"
-            >
-              <span className="flex min-w-0 items-center gap-2 text-text-secondary">
-                <Clock aria-hidden="true" className="size-3.5 shrink-0 text-status-info" />
-                <span className="min-w-0 truncate">
-                  <span className="font-medium text-text-primary tabular-nums">
-                    Resumes in {formatWakeupCountdown(pendingWakeup.fireAt, wakeupNow)}
-                  </span>
-                  {pendingWakeup.reason ? ` — ${pendingWakeup.reason}` : ""}
-                </span>
-              </span>
-              <button
-                type="button"
-                data-testid="chat-wakeup-cancel"
-                disabled={cancelingWakeup}
-                onClick={async () => {
-                  if (cancelingWakeup) return
-                  setCancelingWakeup(true)
-                  try {
-                    const qs = new URLSearchParams({ workspaceId, wakeupId: pendingWakeup.id })
-                    const res = await fetch(`/api/agent/conversations/${activeConversationId}/wakeups?${qs.toString()}`, {
-                      method: "DELETE",
-                    })
-                    if (res.ok) {
-                      setWakeupState({ conversationId: activeConversationId, wakeup: null })
-                    }
-                  } finally {
-                    setCancelingWakeup(false)
+                onApproved={(result) => {
+                  void refreshInteractiveControls()
+                  void reconcile(true)
+                  if (result.runId) {
+                    void (async () => {
+                      try {
+                        const res = await fetch(
+                          `/api/agent/conversations/${activeConversationId}/run?workspaceId=${encodeURIComponent(workspaceId)}`,
+                        )
+                        if (!res.ok) return
+                        const body = (await res.json()) as { run: SerializedRun | null }
+                        if (body.run && !body.run.done) void attachToRun(body.run)
+                      } catch {
+                        /* best-effort stream attach */
+                      }
+                    })()
                   }
                 }}
-                className="shrink-0 rounded-md border border-border-default bg-surface-card px-2.5 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+                onDiscarded={() => {
+                  void refreshInteractiveControls()
+                }}
+              />
+            )}
+            {activeConversationId && activeSupervision && activeSupervision.pendingDecisions.length > 0 && (
+              <DecisionCard
+                conversationId={activeConversationId}
+                decisions={activeSupervision.pendingDecisions}
+                className="mb-2.5"
+                onAnswered={() => {
+                  void refreshInteractiveControls()
+                  void reconcile(true)
+                }}
+                onDismissed={() => {
+                  void refreshInteractiveControls()
+                }}
+              />
+            )}
+            {activeConversationId && activeSupervision?.managerNotes && (
+              <ManagerNotesDisclosure
+                notes={activeSupervision.managerNotes}
+                now={wakeupNow}
+                className="mb-2.5"
+              />
+            )}
+            {pendingWakeup && !isStreaming && pendingQuestions.length === 0 && activeConversationId && (
+              <div
+                data-testid="chat-wakeup-banner"
+                className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-border-default bg-surface-inset px-3 py-2 text-xs"
               >
-                {cancelingWakeup ? "Canceling…" : "Cancel"}
-              </button>
-            </div>
-          )}
+                <span className="flex min-w-0 items-center gap-2 text-text-secondary">
+                  <Clock aria-hidden="true" className="size-3.5 shrink-0 text-status-info" />
+                  <span className="min-w-0 truncate">
+                    <span className="font-medium text-text-primary tabular-nums">
+                      Resumes in {formatWakeupCountdown(pendingWakeup.fireAt, wakeupNow)}
+                    </span>
+                    {pendingWakeup.reason ? ` — ${pendingWakeup.reason}` : ""}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  data-testid="chat-wakeup-cancel"
+                  disabled={cancelingWakeup}
+                  onClick={async () => {
+                    if (cancelingWakeup) return
+                    setCancelingWakeup(true)
+                    try {
+                      const qs = new URLSearchParams({ workspaceId, wakeupId: pendingWakeup.id })
+                      const res = await fetch(`/api/agent/conversations/${activeConversationId}/wakeups?${qs.toString()}`, {
+                        method: "DELETE",
+                      })
+                      if (res.ok) {
+                        setWakeupState({ conversationId: activeConversationId, wakeup: null })
+                      }
+                    } finally {
+                      setCancelingWakeup(false)
+                    }
+                  }}
+                  className="shrink-0 rounded-md border border-border-default bg-surface-card px-2.5 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+                >
+                  {cancelingWakeup ? "Canceling…" : "Cancel"}
+                </button>
+              </div>
+            )}
+          </div>
           {showEmptyRailSuggestions && (
             <Suspense fallback={null}>
               <EmptyRailSuggestions

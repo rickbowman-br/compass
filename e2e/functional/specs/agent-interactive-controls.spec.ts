@@ -344,3 +344,152 @@ test("Awaiting and Waiting board columns, inline and chat QuestionPromptCard ans
     await pool.end();
   }
 });
+
+test("Tall multi-question AskUserQuestion renders inside the transcript ScrollArea and stays reachable on desktop and mobile", async ({
+  page,
+  base,
+}) => {
+  test.setTimeout(180_000);
+  const pool = new pg.Pool({ connectionString: isolatedE2EConnectionString() });
+  const suffix = randomUUID().slice(0, 8);
+  const convId = randomUUID();
+  const runId = randomUUID();
+  const questionIds = Array.from({ length: 4 }, () => randomUUID());
+
+  try {
+    const {
+      rows: [ids],
+    } = await pool.query<{ workspace_id: string; owner_id: string }>(
+      `SELECT w.id AS workspace_id,
+              (SELECT id FROM "${S}".users WHERE email = 'dev@localhost.dev') AS owner_id
+         FROM "${S}".workspaces w
+         JOIN "${S}".organizations o ON o.id = w.organization_id
+        WHERE o.slug = 'e2e-test-org' AND w.slug = 'e2e-workspace'`,
+    );
+    const workspaceId = ids.workspace_id;
+    const userId = ids.owner_id;
+
+    await pool.query(
+      `INSERT INTO "${S}".agent_conversations (id, workspace_id, user_id, title, summary, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, NOW() - interval '5 minutes', NOW() - interval '20 seconds')`,
+      [
+        convId,
+        workspaceId,
+        userId,
+        `Tall AskUserQuestion scroll check ${suffix}`,
+        "Waiting on four multi-option questions.",
+      ],
+    );
+    await pool.query(
+      `INSERT INTO "${S}".agent_messages (id, conversation_id, role, content, author_user_id, created_at)
+       VALUES ($1, $2, 'user', 'Help me finalize the release plan.', $3, NOW() - interval '4 minutes'),
+              ($4, $2, 'assistant', 'Before I proceed, please answer these four questions so I can lock down every requirement.', NULL, NOW() - interval '20 seconds')`,
+      [randomUUID(), convId, userId, randomUUID()],
+    );
+    await pool.query(
+      `INSERT INTO "${S}".agent_runs
+         (id, conversation_id, workspace_id, user_id, status, substatus, current_activity, worker_token_hash, last_heartbeat_at, deadline_at, status_changed_at)
+       VALUES ($1, $2, $3, $4, 'RUNNING', 'AWAITING_QUESTION', 'Waiting for your answers', $5, NOW(), NOW() + interval '25 minutes', NOW() - interval '20 seconds')`,
+      [runId, convId, workspaceId, userId, randomUUID().replaceAll("-", "").padEnd(64, "f")],
+    );
+
+    for (let qi = 0; qi < questionIds.length; qi++) {
+      await pool.query(
+        `INSERT INTO "${S}".agent_inbox_items
+           (id, workspace_id, conversation_id, recipient_user_id, source_conversation_id, run_id, native_tool_use_id,
+            kind, header, question, options_json, multi_select, allow_other, status, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $3, $5, $6, 'QUESTION', $7, $8, $9, false, true, 'PENDING', NOW() - interval '20 seconds' + ($10 * interval '1 second'), NOW() - interval '20 seconds')`,
+        [
+          questionIds[qi],
+          workspaceId,
+          convId,
+          userId,
+          runId,
+          `tall-ask-${qi}`,
+          `Topic ${qi + 1}`,
+          `Decision question ${qi + 1} for release ${suffix}?`,
+          JSON.stringify(
+            Array.from({ length: 4 }, (_, oi) => ({
+              label: `Choice ${qi + 1}.${oi + 1}`,
+              description: `Detailed explanation for choice ${qi + 1}.${oi + 1} covering tradeoffs and rollout impact.`,
+            })),
+          ),
+          qi,
+        ],
+      );
+    }
+
+    // 1. Desktop (1440x900)
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${base}/agent?c=${convId}`);
+
+    const mainPane = page.getByTestId("main-conversation-pane");
+    const scrollViewport = mainPane.locator('[data-slot="scroll-area-viewport"]').first();
+    const chatPrompt = mainPane.getByTestId("chat-question-prompt");
+    await expect(chatPrompt).toBeVisible({ timeout: 20_000 });
+
+    // Prompt must live inside the transcript ScrollArea viewport, which overflows vertically and scrolls.
+    const desktopMetrics = await scrollViewport.evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      containsPrompt: Boolean(el.querySelector('[data-testid="chat-question-prompt"]')),
+    }));
+    expect(desktopMetrics.containsPrompt).toBe(true);
+    expect(desktopMetrics.scrollHeight).toBeGreaterThan(desktopMetrics.clientHeight);
+
+    // Composer stays pinned inside the desktop viewport (never pushed off-screen).
+    const composer = page.getByRole("textbox").last();
+    const desktopComposerBox = await composer.boundingBox();
+    expect(desktopComposerBox).not.toBeNull();
+    expect((desktopComposerBox?.y ?? 0) + (desktopComposerBox?.height ?? 0)).toBeLessThanOrEqual(900);
+
+    // Scroll to the bottom of the transcript viewport and confirm Submit answers is visible on desktop.
+    await scrollViewport.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    const submitBtn = chatPrompt.getByRole("button", { name: "Submit answers" });
+    await expect(submitBtn).toBeInViewport();
+    await page.screenshot({ path: test.info().outputPath("07-tall-question-desktop.png"), fullPage: false });
+
+    // 2. Mobile (390x844 iPhone 14)
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobileMetrics = await scrollViewport.evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    }));
+    expect(mobileMetrics.scrollHeight).toBeGreaterThan(mobileMetrics.clientHeight);
+
+    // Composer remains inside the mobile viewport as well.
+    const mobileComposerBox = await composer.boundingBox();
+    expect(mobileComposerBox).not.toBeNull();
+    expect((mobileComposerBox?.y ?? 0) + (mobileComposerBox?.height ?? 0)).toBeLessThanOrEqual(844);
+
+    // Select an answer for all 4 questions (scrolling naturally within the transcript area on mobile) and submit.
+    for (let qi = 0; qi < questionIds.length; qi++) {
+      const optionBtn = chatPrompt.getByRole("button", { name: new RegExp(`Choice ${qi + 1}\\.1`) });
+      await optionBtn.scrollIntoViewIfNeeded();
+      await expect(optionBtn).toBeInViewport();
+      await optionBtn.click();
+    }
+
+    await submitBtn.scrollIntoViewIfNeeded();
+    await expect(submitBtn).toBeInViewport();
+    await page.screenshot({ path: test.info().outputPath("08-tall-question-mobile.png"), fullPage: false });
+
+    await submitBtn.click();
+    await expect(chatPrompt).toHaveCount(0, { timeout: 15_000 });
+
+    const { rows } = await pool.query<{ status: string }>(
+      `SELECT status FROM "${S}".agent_inbox_items WHERE id = ANY($1::uuid[])`,
+      [questionIds],
+    );
+    expect(rows).toHaveLength(4);
+    expect(rows.every((r) => r.status === "ANSWERED")).toBe(true);
+  } finally {
+    await pool.query(`DELETE FROM "${S}".agent_inbox_items WHERE conversation_id = $1`, [convId]).catch(() => {});
+    await pool.query(`DELETE FROM "${S}".agent_runs WHERE conversation_id = $1`, [convId]).catch(() => {});
+    await pool.query(`DELETE FROM "${S}".agent_messages WHERE conversation_id = $1`, [convId]).catch(() => {});
+    await pool.query(`DELETE FROM "${S}".agent_conversations WHERE id = $1`, [convId]).catch(() => {});
+    await pool.end();
+  }
+});
