@@ -67,6 +67,7 @@ function isMissingColumn(error: unknown): boolean {
 type RawBoardConversation = {
   id: string
   title: string | null
+  createdAt?: Date
   updatedAt: Date
   squadId?: string | null
   summary?: string | null
@@ -96,6 +97,7 @@ async function queryBoardConversations(
       select: {
         id: true,
         title: true,
+        createdAt: true,
         updatedAt: true,
         squadId: true,
         summary: true,
@@ -124,6 +126,7 @@ async function queryBoardConversations(
       select: {
         id: true,
         title: true,
+        createdAt: true,
         updatedAt: true,
         _count: { select: { messages: true } },
         runs: {
@@ -554,6 +557,7 @@ export async function listAgentBoardCards(
     return {
       id: c.id,
       title: c.title,
+      ...(c.createdAt ? { createdAt: c.createdAt.toISOString() } : {}),
       messageCount: c._count.messages,
       runStatus: run?.status ?? null,
       lastActivityAt: lastActivity.toISOString(),

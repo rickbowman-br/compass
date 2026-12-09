@@ -16,6 +16,7 @@ import { withConflictRetry } from "@/lib/transaction-conflict"
 export type ConversationSummary = {
   id: string
   title: string | null
+  createdAt: Date
   updatedAt: Date
 }
 
@@ -59,7 +60,7 @@ export async function listAgentConversations(
   return prisma.agentConversation.findMany({
     where: { ...accessibleConversationsWhere(workspaceId, userId), archivedAt: archived ? { not: null } : null },
     orderBy: { updatedAt: "desc" },
-    select: { id: true, title: true, updatedAt: true },
+    select: { id: true, title: true, createdAt: true, updatedAt: true },
     take: 50,
   })
 }
@@ -104,7 +105,7 @@ export async function searchAgentConversations(
       AND: [access, { archivedAt: null }, { OR: [{ title: match }, { messages: { some: { content: match } } }] }],
     },
     orderBy: { updatedAt: "desc" },
-    select: { id: true, title: true, updatedAt: true },
+    select: { id: true, title: true, createdAt: true, updatedAt: true },
     take: CONVERSATION_SEARCH_LIMIT,
   })
   if (rows.length === 0) return []

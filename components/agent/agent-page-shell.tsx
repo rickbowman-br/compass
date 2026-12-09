@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { Columns3, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { WorkspacePage, WorkspaceViewSwitcher } from "@/components/patterns"
-import { AGENT_LIST_COOKIE } from "@/lib/agent-list-pref"
+import { AGENT_LIST_COOKIE, type AgentListMode } from "@/lib/agent-list-pref"
 import { AGENT_VIEW_COOKIE, parseAgentView, type AgentView } from "@/lib/agent-view-pref"
 import type { AgentBoardCard, AgentBoardCardSquad } from "@/lib/agent-board"
 import { AgentChat } from "@/components/agent/agent-chat"
@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils"
 
 type ChatProps = Omit<
   Parameters<typeof AgentChat>[0],
-  "listOpen" | "mobileListOpen" | "onMobileListOpenChange" | "variant" | "reviewedIds" | "squads" | "teamOpenRequest"
+  "listOpen" | "initialListMode" | "mobileListOpen" | "onMobileListOpenChange" | "variant" | "reviewedIds" | "squads" | "teamOpenRequest"
 >
 
 const ONE_YEAR = 60 * 60 * 24 * 365
@@ -43,6 +43,7 @@ function markReviewed(workspaceId: string, conversationId: string) {
  */
 export function AgentPageShell({
   initialListOpen,
+  initialListMode = "created",
   initialView,
   initialBoardCards,
   initialSquads,
@@ -52,6 +53,7 @@ export function AgentPageShell({
   ...chat
 }: ChatProps & {
   initialListOpen: boolean
+  initialListMode?: AgentListMode
   initialView: AgentView
   initialBoardCards: AgentBoardCard[] | null
   initialSquads?: AgentBoardCardSquad[]
@@ -75,6 +77,8 @@ export function AgentPageShell({
       return {
         id: card.id,
         title: card.title,
+        createdAt: card.createdAt ?? prior?.createdAt,
+        parentId: card.parentId ?? prior?.parentId ?? null,
         messageCount: card.messageCount,
         runStatus: card.runStatus,
         lastActivityAt: card.lastActivityAt,
@@ -233,6 +237,7 @@ export function AgentPageShell({
             basePath={basePath}
             routeSegment={routeSegment}
             listOpen={listOpen}
+            initialListMode={initialListMode}
             mobileListOpen={mobileListOpen}
             onMobileListOpenChange={setMobileListOpen}
             reviewedIds={reviewedIds}

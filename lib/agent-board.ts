@@ -167,6 +167,8 @@ export type AgentBoardCardPendingDecision = {
 export type AgentBoardCard = {
   id: string
   title: string | null
+  /** ISO creation instant so flat chat lists can sort stably without jumping on activity. */
+  createdAt?: string
   messageCount: number
   /** Status of the most recent run, or null if it never ran. */
   runStatus: string | null
@@ -431,6 +433,7 @@ export function formatWakeupCountdown(fireAtIso: string, now: number = Date.now(
 export type AgentListConversation = {
   id: string
   title: string | null
+  createdAt?: string
   messageCount?: number
   runStatus?: string | null
   lastActivityAt?: string
@@ -455,6 +458,7 @@ export type AgentListConversation = {
   targetType?: string | null
   targetId?: string | null
   targetLabel?: string | null
+  parentId?: string | null
 }
 
 export type AgentListGroup = { id: BoardColumnId; label: string; items: (AgentListConversation & { lastActivityAt: string })[] }
@@ -479,6 +483,26 @@ export function filterListConversations<T extends AgentListConversation>(convers
     if (c.orchestratorRole && matchesSearchText("orchestrator", needle)) return true
     if (matchesSearchText(c.scheduledWakeup?.reason, needle) || matchesSearchText(c.scheduledWakeup?.prompt, needle)) return true
     return false
+  })
+}
+
+/**
+ * Sorts chat-list conversations newest `createdAt` first so rows stay spatially anchored when
+ * background status, replies, or review timestamps change. Rows missing `createdAt` keep their
+ * relative order after rows with valid timestamps.
+ */
+export function sortConversationsByCreated<T extends AgentListConversation>(
+  conversations: readonly T[],
+): T[] {
+  return [...conversations].sort((a, b) => {
+    const aTime = time(a.createdAt)
+    const bTime = time(b.createdAt)
+    const aValid = !Number.isNaN(aTime)
+    const bValid = !Number.isNaN(bTime)
+    if (aValid && bValid) return bTime - aTime
+    if (aValid) return -1
+    if (bValid) return 1
+    return 0
   })
 }
 

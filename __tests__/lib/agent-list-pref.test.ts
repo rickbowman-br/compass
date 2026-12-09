@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { AGENT_LIST_COOKIE, parseAgentListOpen } from "@/lib/agent-list-pref"
+import {
+  AGENT_LIST_COOKIE,
+  AGENT_LIST_MODE_COOKIE,
+  parseAgentListMode,
+  parseAgentListOpen,
+} from "@/lib/agent-list-pref"
 
 describe("parseAgentListOpen", () => {
   it("defaults to open when the cookie is absent", () => {
@@ -18,5 +23,23 @@ describe("parseAgentListOpen", () => {
 
   it("uses a cookie-safe name", () => {
     expect(AGENT_LIST_COOKIE).toMatch(/^[a-z_]+$/)
+  })
+})
+
+describe("parseAgentListMode", () => {
+  it("defaults to created when absent or unrecognized", () => {
+    expect(parseAgentListMode(undefined)).toBe("created")
+    expect(parseAgentListMode("")).toBe("created")
+    expect(parseAgentListMode("unknown")).toBe("created")
+  })
+
+  it("parses explicit created, status, and squad modes", () => {
+    expect(parseAgentListMode("created")).toBe("created")
+    expect(parseAgentListMode("status")).toBe("status")
+    expect(parseAgentListMode("squad")).toBe("squad")
+  })
+
+  it("uses a cookie-safe name", () => {
+    expect(AGENT_LIST_MODE_COOKIE).toMatch(/^[a-z_]+$/)
   })
 })

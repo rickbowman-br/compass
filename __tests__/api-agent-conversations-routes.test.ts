@@ -97,10 +97,11 @@ describe("GET /api/agent/conversations", () => {
     expect(await response.json()).toEqual({ conversations: [] })
   })
 
-  it("returns only id, title and updatedAt, newest first, capped at 50", async () => {
+  it("returns only id, title, createdAt and updatedAt, newest first, capped at 50", async () => {
+    const createdAt = new Date("2026-09-19T10:00:00.000Z")
     const updatedAt = new Date("2026-09-20T10:00:00.000Z")
     mockPrisma.agentConversation.findMany.mockResolvedValue([
-      { id: CONVERSATION_ID, title: "Roadmap review", updatedAt },
+      { id: CONVERSATION_ID, title: "Roadmap review", createdAt, updatedAt },
     ])
 
     const response = await listConversations(listReq({ workspaceId: WORKSPACE_ID }))
@@ -108,12 +109,17 @@ describe("GET /api/agent/conversations", () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({
       conversations: [
-        { id: CONVERSATION_ID, title: "Roadmap review", updatedAt: updatedAt.toISOString() },
+        {
+          id: CONVERSATION_ID,
+          title: "Roadmap review",
+          createdAt: createdAt.toISOString(),
+          updatedAt: updatedAt.toISOString(),
+        },
       ],
     })
     expect(mockPrisma.agentConversation.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        select: { id: true, title: true, updatedAt: true },
+        select: { id: true, title: true, createdAt: true, updatedAt: true },
         orderBy: { updatedAt: "desc" },
         take: 50,
       }),

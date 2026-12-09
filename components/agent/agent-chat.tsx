@@ -85,6 +85,7 @@ import {
   formatWakeupCountdown,
   groupConversationsBySquad,
   groupConversationsByStatus,
+  sortConversationsByCreated,
   type AgentBoardCardManagerNotes,
   type AgentBoardCardPendingDecision,
   type AgentBoardCardPendingQuestion,
@@ -93,8 +94,8 @@ import {
   type AgentBoardCardSquad,
   type AgentListConversation,
   type BoardColumnId,
-  type BoardGroupBy,
 } from "@/lib/agent-board"
+import { AGENT_LIST_MODE_COOKIE, type AgentListMode } from "@/lib/agent-list-pref"
 import { formatPrBadge } from "@/lib/agent-card-derive"
 import { nestSpawnedThreads } from "@/lib/agent-thread-list"
 import { AgentThreadLineage } from "@/components/agent/agent-thread-lineage"
@@ -194,6 +195,11 @@ type Props = {
    * it); ignored by the rail, which has no inline list.
    */
   listOpen?: boolean
+  /**
+   * Initial list ordering/grouping mode from `AGENT_LIST_MODE_COOKIE`. Defaults
+   * to `"created"` (flat, newest created first) so rows stay spatially anchored.
+   */
+  initialListMode?: AgentListMode
   /** Mobile-only slide-over drawer for the conversation list below `md`. */
   mobileListOpen?: boolean
   onMobileListOpenChange?: (open: boolean) => void
@@ -282,6 +288,7 @@ export function AgentChat({
   initialPreviewOpen = false,
   railActive,
   listOpen = true,
+  initialListMode = "created",
   mobileListOpen = false,
   onMobileListOpenChange,
   reviewedIds,
@@ -466,7 +473,11 @@ export function AgentChat({
   }, [activeConversationId, archiving, workspaceId])
 
   const [listQuery, setListQuery] = useState("")
-  const [listGroupBy, setListGroupBy] = useState<BoardGroupBy>("status")
+  const [listMode, setListMode] = useState<AgentListMode>(initialListMode)
+  const changeListMode = useCallback((next: AgentListMode) => {
+    setListMode(next)
+    document.cookie = `${AGENT_LIST_MODE_COOKIE}=${next}; path=/; max-age=${60 * 60 * 24 * 365}`
+  }, [])
   // Archive: the page list shows active chats; "Archived" swaps it for the archived ones.
   const [showArchived, setShowArchived] = useState(false)
   const [archivedChats, setArchivedChats] = useState<ArchivedConversation[]>([])
@@ -1383,13 +1394,18 @@ export function AgentChat({
     () => squads.length > 0 || conversations.some((c) => Boolean(c.squad)),
     [squads.length, conversations],
   )
+  const effectiveListMode: AgentListMode = listMode === "squad" && !hasAnySquads ? "created" : listMode
   const groups = useMemo(
-    () => (listGroupBy === "status" ? groupConversationsByStatus(effectiveConversations) : null),
-    [effectiveConversations, listGroupBy],
+    () => (effectiveListMode === "status" ? groupConversationsByStatus(effectiveConversations) : null),
+    [effectiveConversations, effectiveListMode],
   )
   const squadGroups = useMemo(
-    () => (listGroupBy === "squad" ? groupConversationsBySquad(effectiveConversations, squads) : null),
-    [effectiveConversations, listGroupBy, squads],
+    () => (effectiveListMode === "squad" ? groupConversationsBySquad(effectiveConversations, squads) : null),
+    [effectiveConversations, effectiveListMode, squads],
+  )
+  const createdConversations = useMemo(
+    () => sortConversationsByCreated(effectiveConversations),
+    [effectiveConversations],
   )
   const runStatusLine =
     activeRun && !activeRun.done
@@ -1442,32 +1458,53 @@ export function AgentChat({
               </button>
             )}
           </div>
-          {hasAnySquads && (
-            <div className="grid grid-cols-2 rounded-md border border-border-default bg-surface-navigation-active p-0.5 text-[11px]" role="group" aria-label="Group chats by">
+          <div
+            className={cn(
+              "grid rounded-md border border-border-default bg-surface-navigation-active p-0.5 text-[11px]",
+              hasAnySquads ? "grid-cols-3" : "grid-cols-2",
+            )}
+            role="group"
+            aria-label="Sort and group chats"
+          >
+            <button
+              type="button"
+              data-testid="chat-list-mode-created"
+              aria-pressed={effectiveListMode === "created"}
+              onClick={() => changeListMode("created")}
+              className={cn(
+                "rounded py-0.5 font-medium transition-colors",
+                effectiveListMode === "created" ? "bg-surface-card text-text-primary shadow-xs" : "text-text-subtle hover:text-text-primary",
+              )}
+            >
+              Created
+            </button>
+            <button
+              type="button"
+              data-testid="chat-list-mode-status"
+              aria-pressed={effectiveListMode === "status"}
+              onClick={() => changeListMode("status")}
+              className={cn(
+                "rounded py-0.5 font-medium transition-colors",
+                effectiveListMode === "status" ? "bg-surface-card text-text-primary shadow-xs" : "text-text-subtle hover:text-text-primary",
+              )}
+            >
+              Status
+            </button>
+            {hasAnySquads && (
               <button
                 type="button"
-                aria-pressed={listGroupBy === "status"}
-                onClick={() => setListGroupBy("status")}
+                data-testid="chat-list-mode-squad"
+                aria-pressed={effectiveListMode === "squad"}
+                onClick={() => changeListMode("squad")}
                 className={cn(
-                  "rounded py-0.5 font-medium",
-                  listGroupBy === "status" ? "bg-surface-card text-text-primary shadow-xs" : "text-text-subtle hover:text-text-primary",
-                )}
-              >
-                Status
-              </button>
-              <button
-                type="button"
-                aria-pressed={listGroupBy === "squad"}
-                onClick={() => setListGroupBy("squad")}
-                className={cn(
-                  "rounded py-0.5 font-medium",
-                  listGroupBy === "squad" ? "bg-surface-card text-text-primary shadow-xs" : "text-text-subtle hover:text-text-primary",
+                  "rounded py-0.5 font-medium transition-colors",
+                  effectiveListMode === "squad" ? "bg-surface-card text-text-primary shadow-xs" : "text-text-subtle hover:text-text-primary",
                 )}
               >
                 Squad
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
       <ScrollArea className="min-h-0 flex-1 p-2">
@@ -1491,6 +1528,7 @@ export function AgentChat({
                         c={c}
                         depth={c.depth}
                         status={group.id}
+                        timestampMode="activity"
                         active={c.id === activeConversationId}
                         basePath={basePath}
                         routeSegment={routeSegment}
@@ -1524,21 +1562,8 @@ export function AgentChat({
                           key={c.id}
                           c={c}
                           depth={c.depth}
-                          status={
-                            c.lastActivityAt
-                              ? classifyBoardCard({
-                                  runStatus: c.runStatus ?? null,
-                                  substatus: c.substatus ?? null,
-                                  pendingQuestions: c.pendingQuestions,
-                                  pendingDecisions: c.pendingDecisions,
-                                  proposedReply: c.proposedReply ?? null,
-                                  scheduledWakeup: c.scheduledWakeup ?? null,
-                                  messageCount: c.messageCount ?? 1,
-                                  lastActivityAt: c.lastActivityAt,
-                                  reviewedAt: c.reviewedAt ?? null,
-                                })
-                              : null
-                          }
+                          status={statusOfConversation(c)}
+                          timestampMode="activity"
                           active={c.id === activeConversationId}
                           basePath={basePath}
                           routeSegment={routeSegment}
@@ -1554,12 +1579,13 @@ export function AgentChat({
                     </ul>
                   </li>
                 ))
-              : nestSpawnedThreads(showArchived ? archivedChats : effectiveConversations).map((c) => (
+              : nestSpawnedThreads(showArchived ? archivedChats : createdConversations).map((c) => (
                   <ConversationRow
                     key={c.id}
                     c={c}
                     depth={c.depth}
-                    status={null}
+                    status={showArchived ? null : statusOfConversation(c)}
+                    timestampMode={showArchived ? "activity" : "created"}
                     active={c.id === activeConversationId}
                     basePath={basePath}
                     routeSegment={routeSegment}
@@ -2245,22 +2271,82 @@ function MessageRow({
 /** Left padding of a chat-list row by spawn depth. Written out so Tailwind sees every class. */
 const ROW_INDENT = ["pl-3", "pl-6", "pl-9"]
 
-const STATUS_STYLE: Record<BoardColumnId, { label: string; dot: string; badge: string }> = {
-  needs_you: { label: "Needs you", dot: "bg-status-warning animate-pulse", badge: "bg-status-warning-surface text-status-warning" },
-  working: { label: "Working", dot: "bg-status-info animate-pulse", badge: "bg-status-info-surface text-status-info" },
-  awaiting: { label: "Awaiting", dot: "bg-status-warning animate-pulse", badge: "bg-status-warning-surface text-status-warning" },
-  waiting: { label: "Waiting", dot: "bg-status-info", badge: "bg-status-info-surface text-status-info" },
-  new: { label: "New", dot: "bg-status-warning", badge: "bg-status-warning-surface text-status-warning" },
-  done: { label: "Done", dot: "bg-status-success", badge: "bg-status-success-surface text-status-success" },
-  failed: { label: "Failed", dot: "bg-status-danger", badge: "bg-status-danger-surface text-status-danger" },
-  ready: { label: "Ready", dot: "bg-status-neutral", badge: "bg-status-neutral-surface text-status-neutral" },
+function statusOfConversation(c: AgentListConversation): BoardColumnId | null {
+  if (!c.lastActivityAt) return null
+  return classifyBoardCard({
+    runStatus: c.runStatus ?? null,
+    substatus: c.substatus ?? null,
+    pendingQuestions: c.pendingQuestions,
+    pendingDecisions: c.pendingDecisions,
+    proposedReply: c.proposedReply ?? null,
+    scheduledWakeup: c.scheduledWakeup ?? null,
+    messageCount: c.messageCount ?? 1,
+    lastActivityAt: c.lastActivityAt,
+    reviewedAt: c.reviewedAt ?? null,
+  })
 }
 
-/** One chat-list row. With rich fields it renders a 2-line preview, subtask fraction, PR badge, child-agent count, and relative age. */
+const STATUS_STYLE: Record<
+  BoardColumnId,
+  { label: string; dot: string; badge: string; showInlineBadge: boolean; spinning?: boolean }
+> = {
+  needs_you: {
+    label: "Needs you",
+    dot: "bg-status-warning animate-pulse",
+    badge: "bg-status-warning-surface text-status-warning",
+    showInlineBadge: true,
+  },
+  working: {
+    label: "Running",
+    dot: "bg-status-info animate-pulse",
+    badge: "bg-status-info-surface text-status-info",
+    showInlineBadge: true,
+    spinning: true,
+  },
+  awaiting: {
+    label: "Awaiting",
+    dot: "bg-status-warning animate-pulse",
+    badge: "bg-status-warning-surface text-status-warning",
+    showInlineBadge: true,
+  },
+  waiting: {
+    label: "Waiting",
+    dot: "bg-status-info",
+    badge: "bg-status-info-surface text-status-info",
+    showInlineBadge: true,
+  },
+  new: {
+    label: "Unread",
+    dot: "bg-primary",
+    badge: "bg-primary/10 text-primary dark:bg-primary/20",
+    showInlineBadge: true,
+  },
+  done: {
+    label: "Done",
+    dot: "bg-status-success",
+    badge: "bg-status-success-surface text-status-success",
+    showInlineBadge: false,
+  },
+  failed: {
+    label: "Failed",
+    dot: "bg-status-danger",
+    badge: "bg-status-danger-surface text-status-danger",
+    showInlineBadge: true,
+  },
+  ready: {
+    label: "Ready",
+    dot: "bg-status-neutral",
+    badge: "bg-status-neutral-surface text-status-neutral",
+    showInlineBadge: false,
+  },
+}
+
+/** One chat-list row. With rich fields it renders a 2-line preview, inline status pills, subtask fraction, PR badge, child-agent count, and relative age. */
 function ConversationRow({
   c,
   depth = 0,
   status,
+  timestampMode = "created",
   active,
   basePath,
   routeSegment = "agent",
@@ -2273,6 +2359,8 @@ function ConversationRow({
   /** 0 for an ordinary chat; 1-2 for a thread started by another thread, shown under its parent. */
   depth?: number
   status: BoardColumnId | null
+  /** Show created age in flat Created mode and last-activity age in Status/Squad grouped modes. */
+  timestampMode?: "created" | "activity"
   active: boolean
   basePath: string
   routeSegment?: "agent" | "conversations"
@@ -2283,6 +2371,8 @@ function ConversationRow({
 }) {
   const archiveLabel = archived ? "Restore chat" : "Archive chat"
   const style = status ? STATUS_STYLE[status] : null
+  const isUnread = status === "new" && !active
+  const showDot = Boolean(style && style.showInlineBadge)
   const shortTargetCode = c.targetLabel ? c.targetLabel.split(/[·:]/)[0]?.trim() : null
   const preview =
     status === "needs_you"
@@ -2306,20 +2396,49 @@ function ConversationRow({
             : ""
       }`
     : null
+  const displayTimestamp =
+    timestampMode === "created" ? (c.createdAt ?? c.lastActivityAt) : (c.lastActivityAt ?? c.createdAt)
+  const showMetaRow = Boolean(
+    (style && style.showInlineBadge) ||
+      shortTargetCode ||
+      c.threadStatus === "RESOLVED" ||
+      subtasks ||
+      prBadge ||
+      (childAgents && childBadgeLabel) ||
+      displayTimestamp,
+  )
 
   return (
-    <li className="group relative">
+    <li className="group relative" data-testid="chat-list-row" data-conversation-id={c.id}>
       <div
+        data-active={active ? "true" : undefined}
+        data-unread={isUnread ? "true" : undefined}
         className={cn(
-          "rounded-lg py-2 pr-9 text-sm transition-colors has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring/40",
+          "relative rounded-lg border py-2 pr-3 text-sm transition-colors has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring/40",
           ROW_INDENT[Math.min(depth, 2)],
           active
-            ? "bg-surface-interactive text-text-primary"
-            : "text-text-secondary hover:bg-surface-interactive-hover hover:text-text-primary",
+            ? "border-primary/25 bg-primary/10 text-text-primary dark:border-primary/35 dark:bg-primary/15"
+            : "border-transparent text-text-secondary hover:bg-surface-interactive-hover hover:text-text-primary",
         )}
       >
-        <span className="flex items-center gap-2">
-          {style && <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", style.dot)} />}
+        {active && (
+          <span
+            aria-hidden="true"
+            data-testid="chat-row-active-rail"
+            className="pointer-events-none absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-primary"
+          />
+        )}
+        {showDot && style && (
+          <span
+            aria-hidden="true"
+            data-testid="chat-row-status-dot"
+            className={cn(
+              "pointer-events-none absolute right-3 top-3.5 size-2 rounded-full transition-opacity group-hover:opacity-0 group-focus-within:opacity-0",
+              style.dot,
+            )}
+          />
+        )}
+        <span className="flex items-center gap-2 pr-6">
           {depth > 0 && <CornerDownRightIcon aria-label="Spawned by another thread" className="size-3 shrink-0 text-text-subtle" />}
           <Link
             href={`${basePath}/${routeSegment}?c=${c.id}`}
@@ -2327,20 +2446,24 @@ function ConversationRow({
             aria-current={active ? "page" : undefined}
             className={cn(
               "min-w-0 flex-1 truncate focus-visible:outline-none after:absolute after:inset-0 after:rounded-lg",
-              status === "new" && "font-semibold",
+              active || isUnread ? "font-semibold text-text-primary" : "font-medium",
             )}
           >
             {c.title || "Untitled chat"}
           </Link>
         </span>
         {preview && (
-          <span className="mt-0.5 block truncate pl-4 text-xs text-text-subtle">
+          <span className="mt-0.5 block truncate text-xs text-text-subtle">
             {preview}
           </span>
         )}
-        {style && c.lastActivityAt && (
-          <span className="mt-1 flex flex-wrap items-center gap-1.5 pl-4 text-xs">
-            <span className={cn("rounded px-1.5 py-0.5 font-medium", style.badge)}>{style.label}</span>
+        {showMetaRow && (
+          <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+            {displayTimestamp && (
+              <span className="tabular-nums text-text-subtle" suppressHydrationWarning>
+                {formatRelativeTime(displayTimestamp)}
+              </span>
+            )}
             {shortTargetCode && (
               <span className="max-w-[96px] truncate rounded border border-border-default bg-surface-card px-1.5 py-0.5 text-[10px] font-medium text-text-secondary">
                 {shortTargetCode}
@@ -2357,7 +2480,7 @@ function ConversationRow({
               </span>
             )}
             {prBadge && (
-              <span className="inline-flex items-center gap-0.5 rounded bg-surface-card px-1.5 py-0.5 text-[11px] text-text-subtle">
+              <span className="inline-flex items-center gap-0.5 rounded bg-status-success-surface px-1.5 py-0.5 text-[11px] font-medium text-status-success">
                 <GitPullRequest aria-hidden="true" className="size-2.5" />
                 #{prBadge.number}
               </span>
@@ -2396,7 +2519,15 @@ function ConversationRow({
                 </span>
               )
             )}
-            <span className="text-text-subtle" suppressHydrationWarning>{formatRelativeTime(c.lastActivityAt)}</span>
+            {style && style.showInlineBadge && (
+              <span
+                data-testid="chat-row-status-badge"
+                className={cn("ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium", style.badge)}
+              >
+                {style.spinning && <Loader2 aria-hidden="true" className="size-2.5 animate-spin" />}
+                {style.label}
+              </span>
+            )}
           </span>
         )}
       </div>

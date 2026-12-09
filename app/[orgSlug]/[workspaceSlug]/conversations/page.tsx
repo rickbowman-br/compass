@@ -2,7 +2,7 @@ import { cookies } from "next/headers"
 import { notFound, redirect } from "next/navigation"
 import { auth } from "@/auth"
 import getPrisma from "@/lib/db"
-import { AGENT_LIST_COOKIE, parseAgentListOpen } from "@/lib/agent-list-pref"
+import { AGENT_LIST_COOKIE, AGENT_LIST_MODE_COOKIE, parseAgentListMode, parseAgentListOpen } from "@/lib/agent-list-pref"
 import { AGENT_VIEW_COOKIE, resolveInitialAgentView } from "@/lib/agent-view-pref"
 import { listAgentBoardCards, listWorkspaceBoardSquads } from "@/lib/agent-board-data"
 import { AgentPageShell } from "@/components/agent/agent-page-shell"
@@ -179,6 +179,7 @@ export default async function ConversationsPage({ params, searchParams }: Conver
 
   const cookieStore = await cookies()
   const listOpen = parseAgentListOpen(cookieStore.get(AGENT_LIST_COOKIE)?.value)
+  const initialListMode = parseAgentListMode(cookieStore.get(AGENT_LIST_MODE_COOKIE)?.value)
   const initialView = resolveInitialAgentView(cookieStore.get(AGENT_VIEW_COOKIE)?.value, conversationId)
   const [boardCards, workspaceSquads] = await Promise.all([
     listAgentBoardCards(prisma, { workspaceId: workspace.id, userId }).catch(() => null),
@@ -202,6 +203,7 @@ export default async function ConversationsPage({ params, searchParams }: Conver
         return {
           id: c.id,
           title: c.title,
+          createdAt: c.createdAt.toISOString(),
           parentId: parentById[c.id] ?? null,
           ...(meta
             ? {
@@ -251,6 +253,7 @@ export default async function ConversationsPage({ params, searchParams }: Conver
       initialTeamOpen={team === "1"}
       initialChildRunId={child}
       initialListOpen={listOpen}
+      initialListMode={initialListMode}
       initialView={initialView}
       initialBoardCards={initialBoardCards}
       initialSquads={workspaceSquads}

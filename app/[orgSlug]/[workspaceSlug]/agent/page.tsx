@@ -2,7 +2,7 @@ import { cookies } from "next/headers"
 import { notFound, redirect } from "next/navigation"
 import { auth } from "@/auth"
 import getPrisma from "@/lib/db"
-import { AGENT_LIST_COOKIE, parseAgentListOpen } from "@/lib/agent-list-pref"
+import { AGENT_LIST_COOKIE, AGENT_LIST_MODE_COOKIE, parseAgentListMode, parseAgentListOpen } from "@/lib/agent-list-pref"
 import { AGENT_VIEW_COOKIE, resolveInitialAgentView } from "@/lib/agent-view-pref"
 import { listAgentBoardCards, listWorkspaceBoardSquads } from "@/lib/agent-board-data"
 import { AgentPageShell } from "@/components/agent/agent-page-shell"
@@ -90,6 +90,7 @@ export default async function AgentPage({ params, searchParams }: AgentPageProps
 
   const cookieStore = await cookies()
   const listOpen = parseAgentListOpen(cookieStore.get(AGENT_LIST_COOKIE)?.value)
+  const initialListMode = parseAgentListMode(cookieStore.get(AGENT_LIST_MODE_COOKIE)?.value)
   // A ?c= deep link is the chat; otherwise the saved view decides. The board's cards are only loaded when it
   // is the first frame, so a chat page load pays for no extra query.
   const initialView = resolveInitialAgentView(cookieStore.get(AGENT_VIEW_COOKIE)?.value, conversationId)
@@ -113,6 +114,7 @@ export default async function AgentPage({ params, searchParams }: AgentPageProps
         return {
           id: c.id,
           title: c.title,
+          createdAt: c.createdAt.toISOString(),
           parentId: parentById[c.id] ?? null,
           ...(card
             ? {
@@ -149,6 +151,7 @@ export default async function AgentPage({ params, searchParams }: AgentPageProps
       initialPreviewOpen={preview === "1"}
       initialChildRunId={child}
       initialListOpen={listOpen}
+      initialListMode={initialListMode}
       initialView={initialView}
       initialBoardCards={initialBoardCards}
       initialSquads={workspaceSquads}

@@ -20,13 +20,15 @@ beforeEach(() => {
 
 describe("listAgentConversations", () => {
   it("scopes to (workspaceId, userId), newest first", async () => {
-    mockPrisma.agentConversation.findMany.mockResolvedValue([{ id: "c1", title: "Hi", updatedAt: new Date() }])
+    mockPrisma.agentConversation.findMany.mockResolvedValue([
+      { id: "c1", title: "Hi", createdAt: new Date(), updatedAt: new Date() },
+    ])
     const res = await listAgentConversations("ws-1", "user-1")
     expect(res).toHaveLength(1)
     expect(mockPrisma.agentConversation.findMany).toHaveBeenCalledWith({
       where: { ...accessibleConversationsWhere("ws-1", "user-1"), archivedAt: null },
       orderBy: { updatedAt: "desc" },
-      select: { id: true, title: true, updatedAt: true },
+      select: { id: true, title: true, createdAt: true, updatedAt: true },
       take: 50,
     })
   })

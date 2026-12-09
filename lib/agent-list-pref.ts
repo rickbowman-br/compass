@@ -12,3 +12,20 @@ export const AGENT_LIST_COOKIE = "agent_chat_list"
 export function parseAgentListOpen(value: string | undefined): boolean {
   return value !== "0"
 }
+
+/**
+ * How the full agent page's conversation list is ordered/grouped.
+ *
+ * Stored in a cookie alongside `agent_chat_list` so the server page paints the
+ * chosen mode on the first frame. Defaults to `"created"` (flat, newest created
+ * first) so rows stay spatially anchored when background threads change state.
+ */
+export const AGENT_LIST_MODE_COOKIE = "agent_chat_list_mode"
+
+export type AgentListMode = "created" | "status" | "squad"
+
+/** Defaults to `"created"` when absent or unrecognized so the list stays spatially stable. */
+export function parseAgentListMode(value: string | undefined): AgentListMode {
+  if (value === "status" || value === "squad") return value
+  return "created"
+}

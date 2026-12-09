@@ -125,6 +125,20 @@ describe("listAgentBoardCards", () => {
     ])
   })
 
+  it("selects and serializes createdAt as an ISO string when present", async () => {
+    const prisma = fakePrisma({
+      conversations: [
+        conversation("a", {
+          createdAt: new Date("2026-10-01T08:30:00.000Z"),
+          updatedAt: new Date("2026-10-05T12:00:00.000Z"),
+        }),
+      ],
+    })
+    const cards = await listAgentBoardCards(prisma, { workspaceId: WS, userId: "me" })
+    expect(prisma.agentConversation.findMany.mock.calls[0][0].select.createdAt).toBe(true)
+    expect(cards[0].createdAt).toBe("2026-10-01T08:30:00.000Z")
+  })
+
   it("still lists everything, as unreviewed, while the reviews migration is unapplied", async () => {
     const prisma = fakePrisma({ conversations: [conversation("a")], reviewsError: Object.assign(new Error("no table"), { code: "P2021" }) })
     const cards = await listAgentBoardCards(prisma, { workspaceId: WS, userId: "me" })
