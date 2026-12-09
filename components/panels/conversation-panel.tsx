@@ -26,6 +26,7 @@ import { isComposerPanelType } from "@/components/panels/composer-panel-types"
 import { panelTitles } from "@/components/panels/panel-titles"
 import { useLabels } from "@/components/thinking-model/thinking-model-provider"
 import { AgentChat } from "@/components/agent/agent-chat"
+import { ThreadLinkNavigationProvider } from "@/components/agent/markdown"
 import { ConversationNotAvailable } from "@/components/panels/conversation-not-available"
 import { CommentDeepLinkOpener } from "@/components/panels/comment-deep-link-opener"
 import { isCommentId } from "@/lib/comment-deep-link"
@@ -578,38 +579,44 @@ export function ConversationPanel({ conversationId }: { conversationId: string }
   const initialStatus: ConversationStatus = currentSettings?.status ?? "OPEN"
 
   return (
-    <AgentChat
-      variant="rail"
-      routeSegment="conversations"
-      workspaceId={ctx.workspaceId}
+    <ThreadLinkNavigationProvider
       basePath={`/${ctx.orgSlug}/${ctx.workspaceSlug}`}
-      conversations={ctx.threads.map((t) => ({ id: t.id, title: t.title }))}
-      activeConversationId={activeConversationId}
-      initialMessages={initialMessages}
-      initialTaskCards={initialTaskCards}
-      userId={ctx.userId}
-      userInitials={ctx.userInitials}
-      suggestedInstruction={isNew ? seed?.suggestedInstruction : undefined}
-      initialAgentMode={initialAgentMode}
-      initialVisibility={initialVisibility}
-      initialStatus={initialStatus}
-      initialTargetType={initialTargetType}
-      initialTargetId={initialTargetId}
-      initialTargetLabel={initialTargetLabel}
-      canArchive={currentSettings?.canArchive === true}
-      canRestore={currentSettings?.canRestore === true}
-      initialArchived={currentSettings?.archived === true}
-      focusMessageId={focusMessageId}
-      onConversationArchived={() =>
-        leaveArchivedConversation({ historyStack: ctx.historyStack, jumpToCrumb: ctx.jumpToCrumb, closePanel })
-      }
-      onConversationCreated={(createdId) => {
-        ctx.adoptCreatedConversationId(createdId)
-      }}
-      onOpenTargetObject={(targetType, targetId) => {
-        const panelType = targetTypeToPanelType(targetType)
-        if (panelType) openPanel(panelType, targetId)
-      }}
-    />
+      routeSegment="conversations"
+      onOpenThread={(threadId) => ctx.openConversationInPanel(threadId)}
+    >
+      <AgentChat
+        variant="rail"
+        routeSegment="conversations"
+        workspaceId={ctx.workspaceId}
+        basePath={`/${ctx.orgSlug}/${ctx.workspaceSlug}`}
+        conversations={ctx.threads.map((t) => ({ id: t.id, title: t.title }))}
+        activeConversationId={activeConversationId}
+        initialMessages={initialMessages}
+        initialTaskCards={initialTaskCards}
+        userId={ctx.userId}
+        userInitials={ctx.userInitials}
+        suggestedInstruction={isNew ? seed?.suggestedInstruction : undefined}
+        initialAgentMode={initialAgentMode}
+        initialVisibility={initialVisibility}
+        initialStatus={initialStatus}
+        initialTargetType={initialTargetType}
+        initialTargetId={initialTargetId}
+        initialTargetLabel={initialTargetLabel}
+        canArchive={currentSettings?.canArchive === true}
+        canRestore={currentSettings?.canRestore === true}
+        initialArchived={currentSettings?.archived === true}
+        focusMessageId={focusMessageId}
+        onConversationArchived={() =>
+          leaveArchivedConversation({ historyStack: ctx.historyStack, jumpToCrumb: ctx.jumpToCrumb, closePanel })
+        }
+        onConversationCreated={(createdId) => {
+          ctx.adoptCreatedConversationId(createdId)
+        }}
+        onOpenTargetObject={(targetType, targetId) => {
+          const panelType = targetTypeToPanelType(targetType)
+          if (panelType) openPanel(panelType, targetId)
+        }}
+      />
+    </ThreadLinkNavigationProvider>
   )
 }

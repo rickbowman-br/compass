@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Columns3, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -60,6 +61,7 @@ export function AgentPageShell({
   title?: string
   routeSegment?: "agent" | "conversations"
 }) {
+  const router = useRouter()
   const [listOpen, setListOpen] = useState(initialListOpen)
   const [mobileListOpen, setMobileListOpen] = useState(false)
   const [view, setView] = useState<AgentView>(initialView)
@@ -149,16 +151,17 @@ export function AgentPageShell({
 
   const openFromBoard = useCallback(
     (conversationId: string, options?: { openTeam?: boolean }) => {
-      // The card is a link (?c=<id>), so navigation is the link's own; this switches the shell to the chat
-      // and records the review.
       document.cookie = `${AGENT_VIEW_COOKIE}=chat; path=/; max-age=${ONE_YEAR}`
       setView("chat")
       if (options?.openTeam) {
         setTeamOpenRequest((prev) => ({ conversationId, nonce: (prev?.nonce ?? 0) + 1 }))
       }
       void markReviewed(workspaceId, conversationId)
+      const params = new URLSearchParams({ c: conversationId })
+      if (options?.openTeam) params.set("team", "1")
+      router.push(`${basePath}/${routeSegment}?${params.toString()}`)
     },
-    [workspaceId]
+    [basePath, routeSegment, router, workspaceId]
   )
 
   const label = listOpen ? "Hide chat list" : "Show chat list"
@@ -228,6 +231,7 @@ export function AgentPageShell({
     >
       <ThreadLinkNavigationProvider
         basePath={basePath}
+        routeSegment={routeSegment}
         onOpenThread={(threadId) => openFromBoard(threadId)}
       >
         <div className={cn("flex min-h-0 flex-1 flex-col", view !== "chat" && "hidden")}>

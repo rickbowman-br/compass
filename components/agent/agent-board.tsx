@@ -522,11 +522,13 @@ export function AgentBoard({ workspaceId, basePath, initialCards, squads = [], o
 
       <ThreadLinkNavigationProvider
         basePath={basePath}
+        routeSegment={routeSegment}
         onOpenThread={(threadId) => onOpenConversation(threadId)}
       >
         <OrchestratorDock
           workspaceId={workspaceId}
           basePath={basePath}
+          routeSegment={routeSegment}
           cards={cards ?? []}
           onOpenConversation={(id) => onOpenConversation(id)}
           onMutated={() => void refresh()}
@@ -631,7 +633,11 @@ function BoardCard({
         <span className="flex items-start justify-between gap-2">
           <Link
             href={href}
-            onClick={onOpen}
+            onClick={(e) => {
+              if (e && (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) return
+              e?.preventDefault()
+              onOpen()
+            }}
             className="line-clamp-2 text-sm font-medium leading-5 text-text-primary focus-visible:outline-none after:absolute after:inset-0 after:rounded-xl"
           >
             {card.title || "Untitled chat"}
@@ -859,7 +865,11 @@ function BoardCard({
           {childAgents && childBadgeLabel && (
             <Link
               href={teamHref}
-              onClick={onOpenTeam}
+              onClick={(e) => {
+                if (e && (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) return
+                e?.preventDefault()
+                onOpenTeam()
+              }}
               data-testid="board-card-child-agents"
               aria-label={childBadgeLabel}
               title={childBadgeLabel}

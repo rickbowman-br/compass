@@ -13,6 +13,7 @@ import { useAgentRailOptional } from "@/components/agent/agent-rail-context"
 import { useConversationPanelOptional } from "@/components/panels/conversation-panel"
 import { useAgentTurn } from "@/components/agent/use-agent-turn"
 import { PaletteAskAnswer } from "@/components/palette-ask-answer"
+import { ThreadLinkNavigationProvider } from "@/components/agent/markdown"
 import { SelectionAskPill } from "@/components/selection-ask-pill"
 import { registerAskHandler } from "@/lib/ask-selection-bus"
 import { buildAskText, normalizeSelection, paletteMode } from "@/lib/palette-ask-intent"
@@ -474,19 +475,36 @@ export function WorkspaceSearchPalette({
             </div>
           )}
           {asked ? (
-            <PaletteAskAnswer
-              question={asked.question}
-              phase={turn.phase}
-              streamingText={turn.streamingText}
-              steps={turn.liveToolSteps}
-              answer={answer}
-              error={turn.error}
-              canPromote={canPromote}
-              onStop={() => void turn.cancel()}
-              onPromote={promoteToRail}
-              onRetry={() => startInlineAsk(lastAskTextRef.current)}
-              onBack={leaveAnswerView}
-            />
+            <ThreadLinkNavigationProvider
+              basePath={`/${orgSlug}/${workspaceSlug}`}
+              routeSegment={convPanel ? "conversations" : "agent"}
+              onOpenThread={(threadId) => {
+                skipFinalFocusRef.current = true
+                setOpen(false)
+                if (convPanel) {
+                  convPanel.openConversationInPanel(threadId)
+                } else if (rail) {
+                  rail.setView("agent")
+                  rail.openRail({ conversationId: threadId })
+                } else {
+                  router.push(`/${orgSlug}/${workspaceSlug}/agent?c=${encodeURIComponent(threadId)}`)
+                }
+              }}
+            >
+              <PaletteAskAnswer
+                question={asked.question}
+                phase={turn.phase}
+                streamingText={turn.streamingText}
+                steps={turn.liveToolSteps}
+                answer={answer}
+                error={turn.error}
+                canPromote={canPromote}
+                onStop={() => void turn.cancel()}
+                onPromote={promoteToRail}
+                onRetry={() => startInlineAsk(lastAskTextRef.current)}
+                onBack={leaveAnswerView}
+              />
+            </ThreadLinkNavigationProvider>
           ) : (
           <div id={listboxId} role="listbox" aria-label="Workspace search results" className="max-h-[calc(70vh-3.5rem)] overflow-y-auto p-2">
             {showAskRow && askFirst && askRow}

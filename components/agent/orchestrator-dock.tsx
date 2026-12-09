@@ -47,6 +47,7 @@ const dockDraftByWorkspace = new Map<string, string>()
 type OrchestratorDockProps = {
   workspaceId: string
   basePath: string
+  routeSegment?: "agent" | "conversations"
   cards: readonly AgentBoardCard[]
   onOpenConversation: (conversationId: string) => void
   onMutated?: () => void
@@ -63,6 +64,7 @@ type OrchestratorDockProps = {
 export function OrchestratorDock({
   workspaceId,
   basePath,
+  routeSegment = "agent",
   cards,
   onOpenConversation,
   onMutated,
@@ -337,7 +339,7 @@ export function OrchestratorDock({
             <div className="flex items-center gap-1">
               {dockState?.conversationId && (
                 <a
-                  href={`${basePath}/agent?c=${encodeURIComponent(dockState.conversationId)}`}
+                  href={`${basePath}/${routeSegment}?c=${encodeURIComponent(dockState.conversationId)}`}
                   data-testid="orchestrator-dock-open-thread"
                   onClick={(e) => {
                     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return

@@ -32,6 +32,7 @@ import {
 import { usePanelContext } from "@/components/panels/panel-context"
 import { useConversationPanelOptional } from "@/components/panels/conversation-panel"
 import { AgentChat } from "@/components/agent/agent-chat"
+import { ThreadLinkNavigationProvider } from "@/components/agent/markdown"
 import { DocsPanel } from "@/components/agent/docs-panel"
 import { RailLibraryPane } from "@/components/agent/rail-library-pane"
 import { useAgentRail } from "@/components/agent/agent-rail-context"
@@ -700,21 +701,26 @@ export function AgentRail({ workspaceId, basePath, userInitials, userId }: Agent
         hidden={view !== "agent"}
         className={cn("min-h-0 flex-1 flex-col", view === "agent" ? "flex" : "hidden")}
       >
-        <AgentChat
-          variant="rail"
-          railActive={open && view === "agent"}
-          workspaceId={workspaceId}
+        <ThreadLinkNavigationProvider
           basePath={basePath}
-          conversations={threads}
-          activeConversationId={conversationId}
-          initialMessages={messages}
-          userInitials={userInitials}
-          userId={userId}
-          onConversationCreated={handleConversationCreated}
-          onStreamingChange={setStreaming}
-          composerSeed={agentSeed}
-          onComposerSeedApplied={clearAgentSeed}
-        />
+          onOpenThread={(threadId) => selectConversation(threadId)}
+        >
+          <AgentChat
+            variant="rail"
+            railActive={open && view === "agent"}
+            workspaceId={workspaceId}
+            basePath={basePath}
+            conversations={threads}
+            activeConversationId={conversationId}
+            initialMessages={messages}
+            userInitials={userInitials}
+            userId={userId}
+            onConversationCreated={handleConversationCreated}
+            onStreamingChange={setStreaming}
+            composerSeed={agentSeed}
+            onComposerSeedApplied={clearAgentSeed}
+          />
+        </ThreadLinkNavigationProvider>
       </div>
 
       <div

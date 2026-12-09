@@ -1,13 +1,15 @@
 "use client"
 
-import { createContext, useContext, type ComponentProps, type MouseEvent, type ReactNode } from "react"
+import { createContext, useContext, useMemo, type ComponentProps, type MouseEvent, type ReactNode } from "react"
 import { MessageSquare } from "lucide-react"
 
 import { AgentLink } from "@/components/agent/entity-link-card"
 import { AgentImage } from "@/components/agent/agent-image"
 import { chipClass } from "@/components/comments/mention-chips"
 import { MarkdownContent } from "@/components/markdown-content"
+import { useWorkItemLinkScope } from "@/components/work-item-link-scope"
 import { mentionsAsMarkdownLinks, parseMentionHref } from "@/lib/comment-mentions"
+import { workspaceBasePath } from "@/lib/entity-links"
 import {
   clearBoardCardHighlights,
   highlightBoardCard,
@@ -17,6 +19,7 @@ import {
 
 type ThreadLinkNavigationContextValue = {
   basePath?: string
+  routeSegment?: "agent" | "conversations"
   onOpenThread?: (threadId: string) => void
 }
 
@@ -24,11 +27,16 @@ const ThreadLinkNavigationContext = createContext<ThreadLinkNavigationContextVal
 
 export function ThreadLinkNavigationProvider({
   basePath,
+  routeSegment,
   onOpenThread,
   children,
 }: ThreadLinkNavigationContextValue & { children: ReactNode }) {
+  const value = useMemo(
+    () => ({ basePath, routeSegment, onOpenThread }),
+    [basePath, routeSegment, onOpenThread],
+  )
   return (
-    <ThreadLinkNavigationContext.Provider value={{ basePath, onOpenThread }}>
+    <ThreadLinkNavigationContext.Provider value={value}>
       {children}
     </ThreadLinkNavigationContext.Provider>
   )
@@ -36,13 +44,19 @@ export function ThreadLinkNavigationProvider({
 
 function ThreadChipLink({ threadId, children }: { threadId: string; children?: ReactNode }) {
   const nav = useContext(ThreadLinkNavigationContext)
-  const href = nav?.basePath ? `${nav.basePath}/agent?c=${encodeURIComponent(threadId)}` : `?c=${encodeURIComponent(threadId)}`
+  const scope = useWorkItemLinkScope()
+  const basePath = nav?.basePath ?? (scope ? workspaceBasePath(scope) : undefined)
+  const routeSegment = nav?.routeSegment ?? "agent"
+  const href = basePath
+    ? `${basePath}/${routeSegment}?c=${encodeURIComponent(threadId)}`
+    : `?c=${encodeURIComponent(threadId)}`
 
   const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
     clearBoardCardHighlights()
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
     if (nav?.onOpenThread) {
       e.preventDefault()
+      e.stopPropagation()
       nav.onOpenThread(threadId)
     }
   }
