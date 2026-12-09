@@ -11,11 +11,159 @@ import {
 } from "@/components/ui/collapsible";
 import { groupUpdates, updateHeadline } from "@/lib/workspace-updates-model";
 import type { UpdatesPage } from "@/lib/workspace-updates";
-import {
-  loadUpdates,
-  markCaughtUp,
-  undoCaughtUp,
-} from "@/app/[orgSlug]/[workspaceSlug]/updates/actions";
+
+async function readApiError(res: Response, fallback: string): Promise<string> {
+  if (
+    res.status === 401 ||
+    (res.redirected && new URL(res.url).pathname.startsWith("/login"))
+  ) {
+    return "Your session expired — reload and sign in.";
+  }
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!contentType.includes("application/json")) return fallback;
+  try {
+    const body = (await res.json()) as { error?: unknown };
+    return typeof body?.error === "string" && body.error
+      ? body.error
+      : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+const NETWORK_ERROR_MESSAGE =
+  "We couldn’t reach Compass. Check your connection and try again — if the app was just updated, reload the page.";
+
+// fetch() rejects with a bare TypeError ("Failed to fetch") on network errors,
+// e.g. during a redeploy or PWA upgrade. Surface a friendly, retryable message.
+async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init);
+  } catch {
+    throw new Error(NETWORK_ERROR_MESSAGE);
+  }
+}
+
+async function fetchUpdates(
+  orgSlug: string,
+  workspaceSlug: string,
+  mode: "unread" | "week",
+  cursor?: string,
+): Promise<UpdatesPage> {
+  const params = new URLSearchParams({ orgSlug, workspaceSlug, mode });
+  if (cursor) params.set("cursor", cursor);
+  const res = await apiFetch(`/api/updates?${params.toString()}`, {
+    cache: "no-store",
+  });
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!res.ok || !contentType.includes("application/json")) {
+    throw new Error(
+      await readApiError(res, "Could not load updates. Please try again."),
+    );
+  }
+  return (await res.json()) as UpdatesPage;
+}
+
+async function postMarkCaughtUp(
+  orgSlug: string,
+  workspaceSlug: string,
+  token: string,
+): Promise<
+  | { ok: true; receipt: string; readRevision: number }
+  | { ok: false; error: string }
+> {
+  const res = await apiFetch("/api/updates/catch-up", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ orgSlug, workspaceSlug, token }),
+  });
+  const contentType = res.headers.get("content-type") ?? "";
+  // 400 means the snapshot token is expired/invalid (e.g. tab left open >24h).
+  // Report it like a 409 so the caller refetches a fresh snapshot.
+  if (res.status === 400 && contentType.includes("application/json")) {
+    return {
+      ok: false,
+      error: "This snapshot is out of date. We’ve refreshed your updates — try marking caught up again.",
+    };
+  }
+  if (res.status === 409 && contentType.includes("application/json")) {
+    const body = (await res.json()) as { error?: string };
+    return {
+      ok: false,
+      error:
+        body.error ?? "Catch-up changed in another tab. Refresh and try again.",
+    };
+  }
+  if (!res.ok || !contentType.includes("application/json")) {
+    throw new Error(
+      await readApiError(
+        res,
+        "Could not update your catch-up state. Please try again.",
+      ),
+    );
+  }
+  const data = (await res.json()) as {
+    ok?: boolean;
+    receipt?: string;
+    readRevision?: number;
+    error?: string;
+  };
+  if (
+    !data.ok ||
+    typeof data.receipt !== "string" ||
+    typeof data.readRevision !== "number"
+  ) {
+    return {
+      ok: false,
+      error:
+        data.error ?? "Could not update your catch-up state. Please try again.",
+    };
+  }
+  return { ok: true, receipt: data.receipt, readRevision: data.readRevision };
+}
+
+async function postUndoCaughtUp(
+  orgSlug: string,
+  workspaceSlug: string,
+  receipt: string,
+): Promise<{ ok: true; readRevision: number } | { ok: false; error: string }> {
+  const res = await apiFetch("/api/updates/undo", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ orgSlug, workspaceSlug, receipt }),
+  });
+  const contentType = res.headers.get("content-type") ?? "";
+  if (res.status === 409 && contentType.includes("application/json")) {
+    const body = (await res.json()) as { error?: string };
+    return {
+      ok: false,
+      error:
+        body.error ??
+        "Catch-up changed in another tab. Refresh to see your latest updates.",
+    };
+  }
+  if (!res.ok || !contentType.includes("application/json")) {
+    throw new Error(
+      await readApiError(
+        res,
+        "Could not update your catch-up state. Please try again.",
+      ),
+    );
+  }
+  const data = (await res.json()) as {
+    ok?: boolean;
+    readRevision?: number;
+    error?: string;
+  };
+  if (!data.ok || typeof data.readRevision !== "number") {
+    return {
+      ok: false,
+      error:
+        data.error ?? "Could not update your catch-up state. Please try again.",
+    };
+  }
+  return { ok: true, readRevision: data.readRevision };
+}
 
 export function UpdatesFeed({
   orgSlug,
@@ -47,7 +195,7 @@ export function UpdatesFeed({
   }
   function changeMode(next: "unread" | "week") {
     run(async () => {
-      const result = await loadUpdates(orgSlug, workspaceSlug, next);
+      const result = await fetchUpdates(orgSlug, workspaceSlug, next);
       setPage(result);
       setMode(next);
       setNotice("");
@@ -262,7 +410,7 @@ export function UpdatesFeed({
               disabled={pending}
               onClick={() =>
                 run(async () => {
-                  const next = await loadUpdates(
+                  const next = await fetchUpdates(
                     orgSlug,
                     workspaceSlug,
                     mode,
@@ -293,7 +441,7 @@ export function UpdatesFeed({
                 disabled={pending || !page.markToken}
                 onClick={() =>
                   run(async () => {
-                    const result = await markCaughtUp(
+                    const result = await postMarkCaughtUp(
                       orgSlug,
                       workspaceSlug,
                       page.markToken!,
@@ -301,7 +449,7 @@ export function UpdatesFeed({
                     if (!result.ok) {
                       setReceipt(null);
                       setPage(
-                        await loadUpdates(orgSlug, workspaceSlug, "unread"),
+                        await fetchUpdates(orgSlug, workspaceSlug, "unread"),
                       );
                       throw new Error(result.error);
                     }
@@ -345,7 +493,7 @@ export function UpdatesFeed({
             onClick={() =>
               run(async () => {
                 try {
-                  const result = await undoCaughtUp(
+                  const result = await postUndoCaughtUp(
                     orgSlug,
                     workspaceSlug,
                     receipt,
@@ -353,12 +501,12 @@ export function UpdatesFeed({
                   if (!result.ok) throw new Error(result.error);
                 } catch (error) {
                   setReceipt(null);
-                  setPage(await loadUpdates(orgSlug, workspaceSlug, "unread"));
+                  setPage(await fetchUpdates(orgSlug, workspaceSlug, "unread"));
                   setMode("unread");
                   throw error;
                 }
                 setReceipt(null);
-                setPage(await loadUpdates(orgSlug, workspaceSlug, "unread"));
+                setPage(await fetchUpdates(orgSlug, workspaceSlug, "unread"));
                 setMode("unread");
                 setNotice("Catch-up undone");
               })
