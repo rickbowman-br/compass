@@ -33,6 +33,8 @@ const nextConfig: NextConfig = {
     "@aws-sdk/dsql-signer",
     "jose",
     "gray-matter",
+    "pdf-lib",
+    "pdfjs-dist",
   ],
   // assertReviewedMigrationCode() reads migration SQL and reviewed migration
   // code by a runtime-computed path, which Next cannot trace statically (it
@@ -41,6 +43,8 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/api/admin/migrate": ["./prisma/migrations/**/migration.sql", "./lib/migrations/*.ts"],
     "/api/preview-automation/*": ["./prisma/migrations/**/migration.sql", "./lib/migrations/*.ts"],
+    // PDF visual QA pushes pdfjs-dist's browser ESM bundle + worker into the sandbox at runtime.
+    "/api/mcp": ["./node_modules/pdfjs-dist/build/pdf.min.mjs", "./node_modules/pdfjs-dist/build/pdf.worker.min.mjs"],
     // The agent turn route reads its sandbox entry script and helper modules from disk at
     // request time and writes them into the sandbox. Nothing imports them, so the file
     // tracer only keeps them if told to; without them every agent turn would die with ENOENT.

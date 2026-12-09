@@ -74,6 +74,7 @@ import {
   archiveArtifact,
   captureArtifactScreenshot,
   createArtifact,
+  exportArtifactPdfTool,
   getArtifact,
   linkArtifactDecision,
   unlinkArtifactDecision,
@@ -86,6 +87,7 @@ import {
   unlinkArtifact,
   updateArtifact,
 } from "@/lib/artifact-tool-handlers"
+import { PDF_FORMATS, PDF_MARGIN_PRESETS, PDF_MEDIA_MODES } from "@/lib/capture-pdf"
 import { captureCanvas } from "@/lib/canvas-capture-tool-handlers"
 import { createFeedbackSourceTool, updateFeedbackSourceTool } from "@/lib/feedback-source-tool-handlers"
 import {
@@ -3971,6 +3973,24 @@ const _handler = createMcpHandler(
       description: "Renders an Artifact revision in a sandboxed headless browser and stores the PNG as that revision's thumbnail, shown on the Artifact page. EXTERNAL_LINK revisions render their URL, which is read from the revision and never supplied by the caller; HTML_UPLOAD revisions render their stored HTML with all network access disabled. Returns image metadata, not the image or its storage key.",
       inputSchema: { artifactId: z.string().uuid(), workspaceId: z.string().uuid(), revisionId: z.string().uuid().optional(), fullPage: z.boolean().optional(), viewport: z.object({ width: z.number().int().min(320).max(3840), height: z.number().int().min(240).max(2160) }).optional() }, outputSchema: TOOL_OUTPUT_SCHEMA,
     }, captureArtifactScreenshot)
+    register("export_artifact_pdf", {
+      title: "Export Artifact to PDF (with Visual QA)",
+      description:
+        "Exports an Artifact revision to PDF on demand using the same sandboxed headless Chromium pipeline as the UI Export PDF button, then rasterizes the actual generated PDF pages back to PNGs so you can visually inspect page breaks, contrast, clipping, and overflow. " +
+        "Supports HTML_UPLOAD (DOCUMENT and SLIDE_DECK, 1 landscape page per slide at detected canvas size or 16:9 fallback) and EXTERNAL_LINK (excluding Google Drive links); V0_CHAT is unsupported in v1. " +
+        "Returns labelled inline PNGs for the requested `pages` slice (default \"1-6\", max 12 per call) plus structured QA diagnostics (`pageCount`, per-page dimensions and extracted text metrics, `overflowWarnings`, `blankPageNumbers`, and the authenticated Compass download URL). Nothing is stored.",
+      inputSchema: {
+        artifactId: z.string().uuid(),
+        workspaceId: z.string().uuid(),
+        revisionId: z.string().uuid().optional().describe("Optional revision UUID (defaults to the current revision)"),
+        format: z.enum(PDF_FORMATS).optional().describe("Paper size for DOCUMENT and EXTERNAL_LINK exports (default Letter; ignored for SLIDE_DECK)"),
+        landscape: z.boolean().optional().describe("Landscape orientation for DOCUMENT and EXTERNAL_LINK exports (default false; SLIDE_DECK uses each slide's canvas size)"),
+        media: z.enum(PDF_MEDIA_MODES).optional().describe("CSS media emulation: 'screen' (default, preserves app styling) or 'print'"),
+        margin: z.enum(PDF_MARGIN_PRESETS).optional().describe("Page margin preset for DOCUMENT and EXTERNAL_LINK exports: 'default' (0.5in), 'compact' (0.25in), or 'none'"),
+        pages: z.string().optional().describe("1-based page range to rasterize as inline PNGs for visual QA, e.g. '1-6' (default), '7-12', or '1,3,5' (max 12 per call)"),
+      },
+      outputSchema: TOOL_OUTPUT_SCHEMA,
+    }, exportArtifactPdfTool)
 
     register(
       "list_doc_history",

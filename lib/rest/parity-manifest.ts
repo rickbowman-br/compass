@@ -1,7 +1,7 @@
 /** Auditable MCP → REST ledger. It documents parity but never drives routing. */
 export const MCP_PARITY_CATALOG = {
-  toolCount: 239,
-  sortedToolNamesSha256: "87e7a17546768cfe8cfdacf1b7a0c3312394d6e5ff2509b59e1aef9ee4a4e634",
+  toolCount: 240,
+  sortedToolNamesSha256: "8ee18f71a31d5619b26c8cf65af4c5412522ad6b71a7d086412bf395cbe8b67e",
 } as const
 
 export type McpRestParityDisposition =
@@ -48,6 +48,7 @@ export const MCP_REST_PARITY_MANIFEST = {
   ui_screenshot: excluded("execution-boundary", "Read the resource the user is viewing through its REST operation; screen control exists only inside the browser session.", "Acts on the calling user's own opted-in browser tab through a live SSE session; there is no REST resource to read or write, and a stateless REST client has no tab to drive."),
   ui_get_state: excluded("execution-boundary", "Read the resource the user is viewing through its REST operation; screen control exists only inside the browser session.", "Acts on the calling user's own opted-in browser tab through a live SSE session; there is no REST resource to read or write, and a stateless REST client has no tab to drive."),
   capture_screenshot: excluded("execution-boundary", "Read the artifact resource; its stored thumbnail is captured server-side.", "Screenshot capture boots a Vercel Sandbox and renders a stored artifact revision in headless Chromium; that is an execution boundary REST must not expose as an ordinary resource mutation."),
+  export_artifact_pdf: excluded("execution-boundary", "Download the PDF in Compass via GET /api/artifacts/{artifactId}/pdf, or read the artifact resource.", "PDF export boots a sandbox to render an artifact in headless Chromium and rasterizes the generated PDF pages back to PNGs for visual QA; that is an execution boundary REST must not expose as an ordinary resource read."),
   build_canvas_tree: composition(["getDoc", "updateDoc"], "Server-side OST-to-Canvas layout is an MCP convenience; over REST read the canvas, merge the tree client-side and write it back with updateDoc and expectedRevision."),
   capture_canvas: excluded("execution-boundary", "Read the canvas doc through getDoc; the JSON Canvas content is the source of truth.", "Rendering a canvas boots a Vercel Sandbox and rasterizes it in headless Chromium; that is an execution boundary REST must not expose as an ordinary resource read, and the result is an image, not a REST resource."),
   edit_canvas: composition(["getDoc", "updateDoc"], "REST clients read the canvas with getDoc, apply node/edge changes locally and write the full JSON Canvas with updateDoc and expectedRevision."),

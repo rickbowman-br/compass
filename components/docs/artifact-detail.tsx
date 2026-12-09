@@ -12,7 +12,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react"
 import { createPortal } from "react-dom"
-import { Camera, Info, MessageSquare, PanelRightClose, RefreshCw, X } from "lucide-react"
+import { Camera, FileDown, Info, Loader2, MessageSquare, PanelRightClose, RefreshCw, X } from "lucide-react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import {
@@ -115,12 +115,14 @@ export function ArtifactDetail({
   const [error, setError] = useState<string | null>(null)
   const [selectedSolution, setSelectedSolution] = useState("")
   const [notice, setNotice] = useState<string | null>(null)
+  const [exportingPdf, setExportingPdf] = useState(false)
 
   if (artifact.id !== seenArtifactId) {
     setSeenArtifactId(artifact.id)
     setError(null)
     setNotice(null)
     setSelectedSolution("")
+    setExportingPdf(false)
   }
 
   // The viewer below is intentionally not keyed on the revision: a refresh swaps
@@ -289,6 +291,49 @@ export function ArtifactDetail({
   const externalUrl = artifact.currentRevision?.externalUrl ?? null
   const isEmbeddedExternal = Boolean(externalUrl && (isGoogleDriveUrl(externalUrl) || livePreviewSrc))
   const isCardStage = (artifact.sourceType === "EXTERNAL_LINK" || artifact.sourceType === "V0_CHAT") && !isEmbeddedExternal
+  const canExportPdf =
+    artifact.revisions.length > 0 &&
+    (artifact.sourceType === "HTML_UPLOAD" ||
+      (artifact.sourceType === "EXTERNAL_LINK" && Boolean(externalUrl) && !isGoogleDriveUrl(externalUrl)))
+
+  const handleExportPdf = async () => {
+    if (exportingPdf || !canExportPdf) return
+    setExportingPdf(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const response = await fetch(`/api/artifacts/${encodeURIComponent(artifact.id)}/pdf`, {
+        credentials: "same-origin",
+      })
+      if (!response.ok) {
+        const payload: unknown = await response.json().catch(() => null)
+        const message =
+          typeof payload === "object" && payload && "error" in payload && typeof payload.error === "string"
+            ? payload.error
+            : "Could not export PDF."
+        throw new Error(message)
+      }
+      const disposition = response.headers.get("content-disposition") ?? ""
+      const filenameMatch = /filename="([^"]+)"/i.exec(disposition)
+      const filename = filenameMatch?.[1] ?? "artifact.pdf"
+      const blob = await response.blob()
+      const objectUrl = URL.createObjectURL(blob)
+      try {
+        const anchor = document.createElement("a")
+        anchor.href = objectUrl
+        anchor.download = filename
+        document.body.appendChild(anchor)
+        anchor.click()
+        anchor.remove()
+      } finally {
+        URL.revokeObjectURL(objectUrl)
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not export PDF.")
+    } finally {
+      setExportingPdf(false)
+    }
+  }
 
   const commentsButtonActive = inspectorOpen && activeTab === "comments"
   const detailsButtonActive = inspectorOpen && activeTab !== "comments"
@@ -635,6 +680,20 @@ export function ArtifactDetail({
           </div>
           <div className="flex shrink-0 items-center gap-1.5 @3xl:gap-2">
             <div ref={setToolbarSlot} className="contents" />
+            {canExportPdf && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={exportingPdf}
+                aria-label={exportingPdf ? "Exporting PDF…" : "Export PDF"}
+                title={exportingPdf ? "Exporting PDF…" : "Export PDF"}
+                onClick={() => void handleExportPdf()}
+              >
+                {exportingPdf ? <Loader2 className="animate-spin" aria-hidden /> : <FileDown aria-hidden />}
+                <span className="hidden @3xl:inline">{exportingPdf ? "Exporting…" : "Export PDF"}</span>
+              </Button>
+            )}
             {artifact.sourceType === "V0_CHAT" && artifact.status === "ACTIVE" && (
               <Button
                 variant="outline"

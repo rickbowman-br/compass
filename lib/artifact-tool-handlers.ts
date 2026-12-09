@@ -1,5 +1,5 @@
 import getPrisma from "@/lib/db"
-import { fail, ok } from "@/lib/mcp-output"
+import { fail, ok, okWithImages } from "@/lib/mcp-output"
 import { getArtifactStorage } from "@/lib/artifact-storage"
 import { getMcpActor } from "@/lib/mcp-authz"
 import { isAgentIdentityActor } from "@/lib/agent-access"
@@ -29,9 +29,11 @@ import {
 } from "@/lib/artifacts"
 import { countEntityLinksByArtifact } from "@/lib/links/readers"
 import { captureAndStoreArtifactThumbnail, scheduleArtifactThumbnailCapture } from "@/lib/artifact-thumbnail"
+import { exportArtifactPdf } from "@/lib/artifact-pdf"
+import type { PdfFormat, PdfMarginPreset, PdfMediaMode } from "@/lib/capture-pdf"
 import { assertKindAllowedForSource, parseArtifactKind, readArtifactKind } from "@/lib/artifact-kind"
 import { listArtifactSlides } from "@/lib/artifact-slides"
-import { safeEntityUrl, withUrlLine } from "@/lib/compass-url"
+import { optionalCompassUrl, safeEntityUrl, trustedCompassBaseUrl, withUrlLine } from "@/lib/compass-url"
 
 /**
  * Resolves the absolute, human-clickable page URL of Artifacts in one workspace
@@ -250,6 +252,127 @@ export async function captureArtifactScreenshot(input: {
     )
   } catch (error) {
     return fail(error instanceof Error ? error.message : "Could not capture artifact screenshot")
+  }
+}
+
+/**
+ * Export an Artifact revision to PDF via the shared sandboxed headless-browser
+ * pipeline, rasterize the actual rendered PDF pages back to PNGs via pdfjs-dist,
+ * and return labelled page images plus QA diagnostics so an agent can verify
+ * page breaks, text legibility, blank pages, and overflow.
+ */
+export async function exportArtifactPdfTool(input: {
+  artifactId: string
+  workspaceId: string
+  revisionId?: string
+  format?: PdfFormat
+  landscape?: boolean
+  media?: PdfMediaMode
+  margin?: PdfMarginPreset
+  pages?: string
+}) {
+  try {
+    const exported = await exportArtifactPdf({
+      artifactId: input.artifactId,
+      workspaceId: input.workspaceId,
+      revisionId: input.revisionId,
+      format: input.format,
+      landscape: input.landscape,
+      media: input.media,
+      margin: input.margin,
+      pages: input.pages,
+      includePreviews: true,
+    })
+
+    const { capture } = exported
+    const query = new URLSearchParams()
+    if (input.revisionId) query.set("revisionId", input.revisionId)
+    if (input.format) query.set("format", input.format)
+    if (input.landscape !== undefined) query.set("orientation", input.landscape ? "landscape" : "portrait")
+    if (input.media) query.set("media", input.media)
+    if (input.margin) query.set("margin", input.margin)
+    const qs = query.toString()
+    const downloadPath = `/api/artifacts/${encodeURIComponent(exported.artifactId)}/pdf${qs ? `?${qs}` : ""}`
+    const downloadUrl = optionalCompassUrl(() => new URL(downloadPath, trustedCompassBaseUrl()).toString())
+    const artifactUrl = (await artifactUrlResolver(input.workspaceId))(exported.artifactId)
+
+    const qaNotes: string[] = []
+    if (capture.overflowWarnings.length > 0) {
+      qaNotes.push(
+        `Overflow warnings (${capture.overflowWarnings.length}): ` +
+          capture.overflowWarnings
+            .map((w) =>
+              `${w.scope}: horizontal +${w.overflowPx}px` +
+              (w.verticalOverflowPx ? `, vertical +${w.verticalOverflowPx}px` : ""),
+            )
+            .join("; "),
+      )
+    }
+    if (capture.blankPageNumbers.length > 0) {
+      qaNotes.push(`Likely blank page(s): ${capture.blankPageNumbers.join(", ")}`)
+    }
+    if (capture.emptyTextPageNumbers.length > 0) {
+      qaNotes.push(`Page(s) with no extracted text: ${capture.emptyTextPageNumbers.join(", ")}`)
+    }
+    if (capture.hasMorePages) {
+      const nextStart = (capture.renderedPreviewPages[capture.renderedPreviewPages.length - 1] ?? 0) + 1
+      qaNotes.push(
+        `Showing ${capture.renderedPreviewPages.length} of ${capture.pageCount} pages. Call again with pages="${nextStart}-${Math.min(capture.pageCount, nextStart + 5)}" to inspect remaining pages.`,
+      )
+    }
+
+    const lines = [
+      `Exported "${exported.artifactTitle}" (revision ${exported.revisionNumber}, ${exported.kind}) to PDF: ${capture.pageCount} page${capture.pageCount === 1 ? "" : "s"}, ${capture.pdf.byteLength} bytes.`,
+      exported.isHtml
+        ? "Rendered: the uploaded HTML (network access disabled)"
+        : `Rendered: ${exported.sourceUrl ?? capture.finalUrl} (HTTP ${capture.httpStatus})`,
+      ...(downloadUrl ? [`Download URL: ${downloadUrl}`] : [`Download path: ${downloadPath}`]),
+      ...(artifactUrl ? [`URL: ${artifactUrl}`] : []),
+      ...qaNotes,
+      `ID: ${exported.artifactId}`,
+    ]
+
+    const pageByNumber = new Map(capture.pages.map((page) => [page.pageNumber, page]))
+    const previewImages = capture.previews.map((preview) => {
+      const diag = pageByNumber.get(preview.pageNumber)
+      const dims = diag ? `${diag.widthPt}×${diag.heightPt}pt` : `${preview.width}×${preview.height}px`
+      const words = diag ? `${diag.wordCount} words` : "no text metrics"
+      const blankTag = diag?.likelyBlank ? " [LIKELY BLANK]" : ""
+      return {
+        label: `PDF Page ${preview.pageNumber} of ${capture.pageCount} (${dims}, ${words})${blankTag}`,
+        data: preview.png,
+        mimeType: "image/png",
+      }
+    })
+
+    const data = {
+      artifactId: exported.artifactId,
+      revisionId: exported.revisionId,
+      revisionNumber: exported.revisionNumber,
+      kind: exported.kind,
+      filename: exported.filename,
+      pageCount: capture.pageCount,
+      byteSize: capture.pdf.byteLength,
+      pages: capture.pages,
+      renderedPreviewPages: capture.renderedPreviewPages,
+      hasMorePages: capture.hasMorePages,
+      overflowWarnings: capture.overflowWarnings,
+      blankPageNumbers: capture.blankPageNumbers,
+      emptyTextPageNumbers: capture.emptyTextPageNumbers,
+      downloadUrl,
+      downloadPath,
+      artifactUrl,
+      sourceUrl: exported.sourceUrl,
+      httpStatus: exported.isHtml ? null : capture.httpStatus,
+      title: capture.title,
+      timings: capture.timings,
+    }
+
+    return previewImages.length > 0
+      ? okWithImages(lines.join("\n"), previewImages, data)
+      : ok(lines.join("\n"), data)
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : "Could not export artifact to PDF")
   }
 }
 
