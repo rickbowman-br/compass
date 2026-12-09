@@ -61,7 +61,7 @@ describe("AgentChat — seed context hand-off", () => {
 
   it("prefills the composer from suggestedInstruction on a brand-new chat", () => {
     render(<AgentChat {...baseProps({ seedEntity: SEED_ENTITY, suggestedInstruction: SUGGESTED_INSTRUCTION })} />)
-    const textarea = screen.getByPlaceholderText(/message the agent/i) as HTMLTextAreaElement
+    const textarea = screen.getByRole("textbox", { name: "Message the agent" }) as HTMLTextAreaElement
     expect(textarea.value).toBe(SUGGESTED_INSTRUCTION)
   })
 
@@ -76,7 +76,7 @@ describe("AgentChat — seed context hand-off", () => {
         })}
       />
     )
-    const textarea = screen.getByPlaceholderText(/message the agent/i) as HTMLTextAreaElement
+    const textarea = screen.getByRole("textbox", { name: "Message the agent" }) as HTMLTextAreaElement
     expect(textarea.value).toBe("")
   })
 
@@ -84,7 +84,7 @@ describe("AgentChat — seed context hand-off", () => {
     render(<AgentChat {...baseProps({ seedEntity: SEED_ENTITY, suggestedInstruction: SUGGESTED_INSTRUCTION })} />)
     expect(screen.getByText(SEED_ENTITY.label)).toBeInTheDocument()
 
-    const textarea = screen.getByPlaceholderText(/message the agent/i) as HTMLTextAreaElement
+    const textarea = screen.getByRole("textbox", { name: "Message the agent" }) as HTMLTextAreaElement
     fireEvent.change(textarea, { target: { value: "Edited instruction" } })
 
     fireEvent.click(screen.getByRole("button", { name: /dismiss/i }))
@@ -125,7 +125,7 @@ describe("AgentChat — seed context hand-off", () => {
     // Chip clears immediately once the seeded turn is sent.
     expect(screen.queryByText(SEED_ENTITY.label)).toBeNull()
 
-    const textarea = screen.getByPlaceholderText(/message the agent/i) as HTMLTextAreaElement
+    const textarea = screen.getByRole("textbox", { name: "Message the agent" }) as HTMLTextAreaElement
     await waitFor(() => expect(textarea).not.toBeDisabled())
     fireEvent.change(textarea, { target: { value: "A follow-up question" } })
     await act(async () => {

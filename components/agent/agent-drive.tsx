@@ -29,22 +29,32 @@ import { keepConversationPanelOpen, resolveNavigationPath, UI_SCREENSHOT_MAX_BAS
  * no z-index fixes that for a control that has to stay clickable. The opted-in banner below stays fixed and visible even with the
  * rail closed: it is a deliberate, short-lived status the user chose to turn on.
  */
-let slotElement: HTMLElement | null = null
+type SlotRegistration = { el: HTMLElement; variant: "bar" | "header" }
+let slotRegistration: SlotRegistration | null = null
 const slotListeners = new Set<() => void>()
 const subscribeSlot = (listener: () => void) => {
   slotListeners.add(listener)
   return () => void slotListeners.delete(listener)
 }
-function registerSlot(el: HTMLElement | null) {
+function registerSlot(el: HTMLElement | null, variant: "bar" | "header") {
   // Ignore a null from a stale unmount when a newer slot has already registered.
-  if (el === null && slotElement !== null && slotElement.isConnected) return
-  slotElement = el
+  if (el === null && slotRegistration !== null && slotRegistration.el.isConnected) return
+  slotRegistration = el ? { el, variant } : null
   slotListeners.forEach((listener) => listener())
 }
 
-/** Empty mount point for the idle control; collapses away while empty (desktop only). */
-export function AgentDriveSlot() {
-  return <div ref={registerSlot} className="max-md:hidden empty:hidden" />
+/**
+ * Empty mount point for the "Let agent drive" control; collapses away while empty (desktop only).
+ * In `header` mode (Option C), renders inline inside the single 42px ConversationHeader with no extra bar.
+ */
+export function AgentDriveSlot({ variant = "bar" }: { variant?: "bar" | "header" }) {
+  const ref = useCallback((el: HTMLElement | null) => registerSlot(el, variant), [variant])
+  return (
+    <div
+      ref={ref}
+      className={variant === "header" ? "max-md:hidden empty:hidden inline-flex items-center" : "max-md:hidden empty:hidden"}
+    />
+  )
 }
 
 type StreamCommand = { id: string; kind: UiCommandKind; args: Record<string, unknown> }
@@ -138,7 +148,7 @@ export function AgentDrive({ workspaceId, basePath }: { workspaceId: string; bas
   const [phase, setPhase] = useState<Phase>("off")
   const [error, setError] = useState<string | null>(null)
   // Where the idle control lives: the chat rail's slot, present only while the rail is open.
-  const slot = useSyncExternalStore(subscribeSlot, () => slotElement, () => null)
+  const slot = useSyncExternalStore(subscribeSlot, () => slotRegistration, () => null)
   const tabId = useRef<string>("")
   const sessionId = useRef<string | null>(null)
   const abort = useRef<AbortController | null>(null)
@@ -300,6 +310,24 @@ export function AgentDrive({ workspaceId, basePath }: { workspaceId: string; bas
 
   if (phase === "off") {
     if (!slot) return null
+    if (slot.variant === "header") {
+      return createPortal(
+        <div data-agent-drive-ui className="inline-flex items-center">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={start}
+            aria-label="Let agent drive"
+            title={error ? `Let agent drive (${error})` : "Let an agent move you between screens and see this screen"}
+            className="size-7 text-text-subtle hover:text-text-primary"
+          >
+            <Bot className="size-3.5" aria-hidden="true" />
+          </Button>
+        </div>,
+        slot.el,
+      )
+    }
     return createPortal(
       <div data-agent-drive-ui className="border-b border-border-default px-3 py-1.5">
         <Button
@@ -315,7 +343,35 @@ export function AgentDrive({ workspaceId, basePath }: { workspaceId: string; bas
         </Button>
         {error ? <p role="alert" className="mt-1 px-2 text-xs text-destructive">{error}</p> : null}
       </div>,
-      slot,
+      slot.el,
+    )
+  }
+
+  if (slot?.variant === "header") {
+    return createPortal(
+      <div
+        data-agent-drive-ui
+        role="status"
+        className="inline-flex h-7 items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 pr-1 pl-2 text-xs font-medium text-primary"
+      >
+        <span className="relative flex size-2">
+          <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary opacity-75" />
+          <span className="relative inline-flex size-2 rounded-full bg-primary" />
+        </span>
+        <span>{phase === "connecting" ? "Connecting…" : "Driving"}</span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          onClick={stop}
+          aria-label="Stop agent drive"
+          className="h-5 gap-1 rounded-full px-1.5 text-[11px] text-primary hover:bg-primary/15 hover:text-primary"
+        >
+          <OctagonX className="size-3" aria-hidden="true" />
+          Stop
+        </Button>
+      </div>,
+      slot.el,
     )
   }
 

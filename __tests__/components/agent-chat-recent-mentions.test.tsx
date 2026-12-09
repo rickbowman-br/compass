@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 //
-// The Recent row above the composer (components/agent/recent-mentions.tsx) in AgentChat.
-import { cleanup, render, screen, waitFor } from "@testing-library/react"
+// Option C (SOL-163): assistant-linked entities and external URLs surface in the single 42px
+// ConversationHeader jump popover instead of a permanent bottom bar above the composer.
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import "@testing-library/jest-dom/vitest"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -43,8 +44,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe("AgentChat recent mentions", () => {
-  it("shows a pill for an entity the assistant linked, and an external host pill", async () => {
+describe("AgentChat referenced links & artifacts header jump chip", () => {
+  it("surfaces a compact header chip for assistant-linked entities and external hosts, opening them in a popover", async () => {
     render(
       <AgentChat
         {...props([
@@ -53,14 +54,16 @@ describe("AgentChat recent mentions", () => {
         ])}
       />,
     )
-    const row = await screen.findByTestId("agent-recent-mentions")
-    expect(row).toBeInTheDocument()
-    await waitFor(() => expect(row).toHaveTextContent("Onboarding drop-off"))
-    expect(row).toHaveTextContent("github.com")
+    const chip = await screen.findByTestId("conversation-artifacts-chip")
+    expect(chip).toHaveTextContent("2 links")
+    await act(async () => { fireEvent.click(chip) })
+    const popover = await screen.findByTestId("agent-recent-mentions")
+    await waitFor(() => expect(popover).toHaveTextContent("Onboarding drop-off"))
+    expect(popover).toHaveTextContent("github.com")
   })
 
-  it("renders no row when the assistant has linked nothing", () => {
+  it("renders no header jump chip when the assistant has linked nothing", () => {
     render(<AgentChat {...props([{ id: "m1", role: "assistant", content: "Nothing to link here." }])} />)
-    expect(screen.queryByTestId("agent-recent-mentions")).toBeNull()
+    expect(screen.queryByTestId("conversation-artifacts-chip")).toBeNull()
   })
 })

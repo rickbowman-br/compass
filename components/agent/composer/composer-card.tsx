@@ -76,10 +76,42 @@ type Props = {
   mentionOptions?: MentionOptions
   /** Fired the first time `@` trigger detection opens the mention picker so the host can lazily load people/agents. */
   onOpenMentions?: () => void
+  /** Visual tone for the Send button: primary for agent turns, muted neutral for team-only turns. */
+  sendTone?: "agent" | "team"
+  /** Optional short label beside the send arrow (e.g. "Send to team" or "Ask Engineer"). */
+  sendButtonText?: string | null
+  /** Accessible label for the Send button. Defaults to "Send message". */
+  sendAriaLabel?: string
+  /** Subtle primary highlight ring (used when typing @Agent in On @mention mode). */
+  accented?: boolean
 }
 
 export function ComposerCard(props: Props) {
-  const { textareaRef, value, onChange, onSend, placeholder = "Message the agent…", textareaDisabled, sendDisabled, running, onStop, stopDisabled, stopTitle, status, contextChips, chips, readOnly, onPasteText, runStartedByMe = true, mentionOptions, onOpenMentions } = props
+  const {
+    textareaRef,
+    value,
+    onChange,
+    onSend,
+    placeholder = "Message the agent…",
+    textareaDisabled,
+    sendDisabled,
+    running,
+    onStop,
+    stopDisabled,
+    stopTitle,
+    status,
+    contextChips,
+    chips,
+    readOnly,
+    onPasteText,
+    runStartedByMe = true,
+    mentionOptions,
+    onOpenMentions,
+    sendTone = "agent",
+    sendButtonText = null,
+    sendAriaLabel = "Send message",
+    accented = false,
+  } = props
   const hintId = useId()
   const listId = useId()
   const stopRef = useRef<HTMLButtonElement>(null)
@@ -300,6 +332,7 @@ export function ComposerCard(props: Props) {
         className={cn(
           "rounded-xl border border-input bg-card shadow-sm transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none",
           "hover:border-border-strong focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/25 hover:focus-within:border-ring",
+          accented && "border-primary/60 ring-[2px] ring-primary/15",
           readOnly && "bg-muted/70 shadow-none hover:border-input",
         )}
       >
@@ -395,13 +428,26 @@ export function ComposerCard(props: Props) {
               <Square className="size-3.5 fill-current" aria-hidden="true" />
             </Button>
           ) : (
-            <Button key="send" size="icon" onClick={send} disabled={sendDisabled} aria-label="Send message" className="size-9 shrink-0 rounded-lg disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100">
+            <Button
+              key="send"
+              size={sendButtonText ? "sm" : "icon"}
+              onClick={send}
+              disabled={sendDisabled}
+              aria-label={sendAriaLabel}
+              data-send-tone={sendTone}
+              className={cn(
+                "shrink-0 rounded-lg disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100",
+                sendButtonText ? "h-9 gap-1.5 px-3 text-xs font-medium" : "size-9",
+                sendTone === "team" && "bg-secondary text-secondary-foreground hover:bg-secondary/80",
+              )}
+            >
+              {sendButtonText && <span className="hidden @sm/composer:inline">{sendButtonText}</span>}
               <ArrowUp className="size-4" aria-hidden="true" />
             </Button>
           )}
         </div>
         {chips && (
-          <div data-slot="composer-footer" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 rounded-b-[inherit] border-t border-border bg-muted/60 p-2 @md/composer:px-2.5">
+          <div data-slot="composer-footer" className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-b-[inherit] border-t border-default/60 px-2 py-1.5 @md/composer:px-2.5">
             {chips}
             <span aria-hidden="true" className="ml-auto hidden min-w-0 flex-1 truncate text-right text-[11px] text-muted-foreground @3xl/composer:block">Enter to send · Shift+Enter for a new line</span>
           </div>

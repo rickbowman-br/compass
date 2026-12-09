@@ -1,33 +1,76 @@
-// Test helpers for the composer's Agent / Model chips (role=button "Agent: <value>" opening a listbox).
-import { act, fireEvent, screen, waitFor } from "@testing-library/react"
+// Test helpers for Option C's unified composer Agent/Model popover (`composer-agent-trigger`).
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { expect } from "vitest"
 
 export type ChipKind = "Agent" | "Model"
 
-export const chipButton = (kind: ChipKind) => screen.getByRole("button", { name: new RegExp(`^${kind}:`) })
-export const queryChipButton = (kind: ChipKind) => screen.queryByRole("button", { name: new RegExp(`^${kind}:`) })
-export const findChipButton = (kind: ChipKind) => screen.findByRole("button", { name: new RegExp(`^${kind}:`) })
+export const unifiedTrigger = () => screen.getByTestId("composer-agent-trigger")
+export const findUnifiedTrigger = () => screen.findByTestId("composer-agent-trigger")
 
-/** The chip's current value as a user hears it, e.g. "Default (Triage)" or "Research Analyst (shared)". */
-export const chipValue = (kind: ChipKind) => chipButton(kind).getAttribute("aria-label")!.replace(`${kind}: `, "")
+async function openUnified() {
+  const trigger = await findUnifiedTrigger()
+  if (trigger.getAttribute("aria-expanded") !== "true") {
+    await act(async () => { fireEvent.click(trigger) })
+  }
+  await screen.findByTestId("composer-agent-popover")
+}
 
-/** Opens the chip's list and lists the option names (then closes it again). */
-export async function optionNames(kind: ChipKind): Promise<string[]> {
-  await act(async () => { fireEvent.click(chipButton(kind)) })
-  try {
-    return (await screen.findAllByRole("option")).map((o) => o.getAttribute("aria-label")!)
-  } finally {
-    // Never leave a list open for the next assertion (or test): close it and wait until it is gone.
-    if (screen.queryByRole("listbox")) {
-      await act(async () => { fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" }) })
-      await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull())
-    }
+async function closeUnified() {
+  const trigger = screen.queryByTestId("composer-agent-trigger")
+  if (trigger && trigger.getAttribute("aria-expanded") === "true") {
+    await act(async () => { fireEvent.click(trigger) })
+    await waitFor(() => expect(screen.queryByTestId("composer-agent-popover")).toBeNull())
   }
 }
 
-/** Opens the chip and picks the option with exactly this accessible name. */
+export async function waitForListbox(kind: ChipKind): Promise<void> {
+  await waitFor(async () => {
+    await openUnified()
+    try {
+      expect(screen.getByRole("listbox", { name: kind })).toBeInTheDocument()
+    } finally {
+      await closeUnified()
+    }
+  })
+}
+
+export async function hasListbox(kind: ChipKind): Promise<boolean> {
+  await openUnified()
+  try {
+    return screen.queryByRole("listbox", { name: kind }) !== null
+  } finally {
+    await closeUnified()
+  }
+}
+
+/** Selected option's accessible label inside the unified popover's Agent or Model listbox. */
+export async function chipValue(kind: ChipKind): Promise<string> {
+  await openUnified()
+  try {
+    const box = screen.getByRole("listbox", { name: kind })
+    const selected = within(box).getByRole("option", { selected: true })
+    return selected.getAttribute("aria-label")!
+  } finally {
+    await closeUnified()
+  }
+}
+
+/** Lists option names inside the unified popover's Agent or Model listbox. */
+export async function optionNames(kind: ChipKind): Promise<string[]> {
+  await openUnified()
+  try {
+    const box = screen.getByRole("listbox", { name: kind })
+    return within(box).getAllByRole("option").map((o) => o.getAttribute("aria-label")!)
+  } finally {
+    await closeUnified()
+  }
+}
+
+/** Opens the unified popover and picks the option in the given listbox. */
 export async function choose(kind: ChipKind, optionName: string) {
-  await act(async () => { fireEvent.click(chipButton(kind)) })
-  const option = await screen.findByRole("option", { name: optionName })
+  await openUnified()
+  const box = screen.getByRole("listbox", { name: kind })
+  const option = within(box).getByRole("option", { name: optionName })
   await act(async () => { fireEvent.click(option) })
+  await closeUnified()
 }

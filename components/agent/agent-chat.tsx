@@ -22,7 +22,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { Archive, ArchiveRestore, CheckCircle2, CornerDownRightIcon, Clock, FileText, GitPullRequest, Loader2, RotateCcw, Search, Sparkles, X as XIcon } from "lucide-react"
+import { Archive, ArchiveRestore, CornerDownRightIcon, Clock, FileText, GitPullRequest, Loader2, Search, Sparkles, X as XIcon } from "lucide-react"
 import { fetchArchivedConversations, setConversationArchived, type ArchivedConversation } from "@/lib/agent-archive-client"
 import { Button } from "@/components/ui/button"
 import {
@@ -40,10 +40,11 @@ import { LinkedObjectsCard } from "@/components/agent/linked-objects-card"
 import type { ConversationObjectLink } from "@/lib/links/conversation-links"
 import { useAgentTurn } from "@/components/agent/use-agent-turn"
 import { useAgentChoices, type AgentChoices } from "@/components/agent/use-agent-choices"
-import { ToolsMenu, connectorsEnabledFor } from "@/components/agent/tools-menu"
-import { ModelPicker, harnessBadgeForModel, lastConversationModel, modelLabelFor, useModelPick } from "@/components/agent/model-picker"
-import { AgentChip } from "@/components/agent/composer/agent-chip"
-import { AgentModeChip } from "@/components/agent/composer/agent-mode-chip"
+import { harnessBadgeForModel, lastConversationModel, modelLabelFor, useModelPick } from "@/components/agent/model-picker"
+import { AdaptiveAgentControl } from "@/components/agent/composer/adaptive-agent-control"
+import { ConversationHeader } from "@/components/agent/conversation-header"
+import { InlineTurnArtifacts } from "@/components/agent/inline-turn-artifacts"
+import { resolveComposerParticipationState } from "@/lib/chat-composer-state"
 import {
   defaultAgentModeForVisibility,
   normalizeAgentParticipationMode,
@@ -62,7 +63,6 @@ import { QuestionPromptCard, type QuestionAnswerSubmissionResult } from "@/compo
 import { mergeChildAgentRuns, type SerializedChildAgentRun } from "@/lib/agent/child-agent-tree"
 import { AGENT_MAX_GOOGLE_RESOURCES_PER_TURN, GOOGLE_DRIVE_CONNECTOR_SLUG, googleResourcesFromPaste, type GoogleResourceRef } from "@/lib/agent-google-resources"
 import { Markdown } from "@/components/agent/markdown"
-import { RecentMentions } from "@/components/agent/recent-mentions"
 import type { MentionOptions } from "@/components/docs/mention-editor"
 import { plainTextOf } from "@/lib/comment-mentions"
 import { refreshEditedMessages } from "@/lib/conversation-message-merge"
@@ -72,7 +72,7 @@ import type { CommentTaskCardData } from "@/lib/comment-task-card"
 import { parseTaskCards } from "@/lib/conversation-panel-messages"
 import { AttachMenu, uploadAgentFiles, type AttachedItem, type AttachedUpload } from "@/components/agent/composer/attach-menu"
 import { SeedContextChip } from "@/components/agent/seed-context-chip"
-import { AgentParticipantsPanel, type Roster } from "@/components/agent/agent-participants"
+import type { Roster } from "@/components/agent/agent-participants"
 import { LivePreviewPanel } from "@/components/agent/live-preview-panel"
 import { initialsOf } from "@/lib/user-initials"
 import {
@@ -540,6 +540,12 @@ export function AgentChat({
     return true
   }, [])
   const defaultAgentName = agentChoices.agents.find((agent) => agent.id === agentChoices.defaultAgentId)?.name ?? "Compass Agent"
+  const activeAgentName =
+    agentSelection === "builtin"
+      ? "Compass Agent"
+      : agentSelection
+        ? (agentChoices.agents.find((agent) => agent.id === agentSelection)?.name ?? defaultAgentName)
+        : defaultAgentName
   const conversationLastModel = useMemo(() => lastConversationModel(messages), [messages])
   const modelPick = useModelPick({
     userId,
@@ -664,6 +670,32 @@ export function AgentChat({
     focusKeyRef.current = focusMessageId && activeConversationId ? `${activeConversationId}:${focusMessageId}` : null
   })
   const [focusAnnounced, setFocusAnnounced] = useState<string | null>(null)
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null)
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => { if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current) }, [])
+  const jumpToMessage = useCallback((messageId: string) => {
+    const rows = transcriptHostRef.current?.querySelectorAll("[data-message-id]")
+    const target = rows ? Array.from(rows).find((row) => row.getAttribute("data-message-id") === messageId) : undefined
+    target?.scrollIntoView?.({ behavior: "smooth", block: "center" })
+    setHighlightedMessageId(messageId)
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current)
+    highlightTimerRef.current = setTimeout(() => setHighlightedMessageId(null), 1600)
+  }, [])
+  const otherParticipantNames = useMemo(
+    () => (roster?.participants ?? []).filter((p) => p.userId !== userId).map((p) => p.name),
+    [roster, userId],
+  )
+  const participationView = useMemo(
+    () =>
+      resolveComposerParticipationState({
+        shared,
+        agentMode,
+        activeAgentName,
+        otherParticipantNames,
+        draft: input,
+      }),
+    [shared, agentMode, activeAgentName, otherParticipantNames, input],
+  )
   useEffect(() => {
     if (!focusMessageId || !activeConversationId) return
     const key = `${activeConversationId}:${focusMessageId}`
@@ -1565,68 +1597,35 @@ export function AgentChat({
         initialOpen={initialPreviewOpen}
         openFullScreen={activeConversationId ? () => router.push(`${basePath}/agent?c=${activeConversationId}&preview=1`) : undefined}
       >
-        {((resolvedTargetType && resolvedTargetId) || (activeConversationId && shared)) && !accessLost && (
-          <div className={cn("flex items-center justify-between gap-2 border-b border-default bg-surface-inset text-xs", isRail ? "px-3 py-1.5" : "px-4 py-1.5")}>
-            <div className="flex min-w-0 items-center gap-2">
-              {resolvedTargetType && resolvedTargetId && (
-                onOpenTargetObject ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenTargetObject(resolvedTargetType, resolvedTargetId, resolvedTargetLabel)}
-                    className="inline-flex max-w-[260px] items-center gap-1.5 truncate rounded-md border border-default bg-surface-card px-2 py-0.5 font-medium text-text-primary transition-colors hover:border-border-strong"
-                    title={resolvedTargetLabel ?? `${resolvedTargetType}`}
-                  >
-                    <span className="truncate">{resolvedTargetLabel ?? resolvedTargetType}</span>
-                  </button>
-                ) : (
-                  <span className="inline-flex max-w-[260px] items-center gap-1.5 truncate rounded-md border border-default bg-surface-card px-2 py-0.5 font-medium text-text-primary">
-                    <span className="truncate">{resolvedTargetLabel ?? resolvedTargetType}</span>
-                  </span>
-                )
-              )}
-              {threadStatus === "RESOLVED" && (
-                <span className="inline-flex items-center gap-1 rounded bg-status-success-surface px-1.5 py-0.5 text-[11px] font-medium text-status-success">
-                  <CheckCircle2 className="size-3" aria-hidden="true" />
-                  Resolved
-                </span>
-              )}
-            </div>
-            {activeConversationId && (
-              <div className="flex items-center gap-1">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  onClick={handleToggleThreadStatus}
-                  className="h-6 gap-1 px-2 text-xs text-text-secondary hover:text-text-primary"
-                >
-                  {threadStatus === "RESOLVED" ? (
-                    <>
-                      <RotateCcw className="size-3" aria-hidden="true" />
-                      Reopen
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="size-3" aria-hidden="true" />
-                      Resolve
-                    </>
-                  )}
-                </Button>
-                {(canArchive || canRestore) && !archived && shared && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    onClick={() => { setArchiveFailed(false); setArchiveOpen(true) }}
-                    className="h-6 gap-1 px-2 text-xs text-text-secondary hover:text-text-primary"
-                  >
-                    <Archive className="size-3" aria-hidden="true" />
-                    Archive conversation
-                  </Button>
-                )}
-              </div>
-            )}
-          </div>
+        {!accessLost && (
+          <ConversationHeader
+            conversationId={activeConversationId}
+            workspaceId={workspaceId}
+            userId={userId}
+            title={activeSummary?.title ?? null}
+            compact={isRail}
+            shared={shared}
+            agentMode={agentMode}
+            onAgentModeChange={handleAgentModeChange}
+            threadStatus={threadStatus}
+            onToggleThreadStatus={handleToggleThreadStatus}
+            canArchive={canArchive || canRestore}
+            archived={archived}
+            onRequestArchive={() => { setArchiveFailed(false); setArchiveOpen(true) }}
+            targetType={resolvedTargetType}
+            targetId={resolvedTargetId}
+            targetLabel={resolvedTargetLabel}
+            onOpenTargetObject={onOpenTargetObject}
+            messages={messages}
+            onInsertMentionHref={(text) => {
+              setInput((prev) => (prev.trim() ? prev.trimEnd() + " " + text : text))
+              composerRef.current?.focus()
+            }}
+            onJumpToMessage={jumpToMessage}
+            onRoster={setRoster}
+            onAccessLost={handleAccessLost}
+            showDriveSlot={isRail}
+          />
         )}
         <AlertDialog open={archiveOpen} onOpenChange={(open) => { if (!archiving) setArchiveOpen(open) }}>
           <AlertDialogContent>
@@ -1647,16 +1646,6 @@ export function AgentChat({
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
-        {activeConversationId && !accessLost && (
-          <AgentParticipantsPanel
-            conversationId={activeConversationId}
-            workspaceId={workspaceId}
-            userId={userId}
-            compact={isRail}
-            onRoster={setRoster}
-            onAccessLost={handleAccessLost}
-          />
-        )}
         <div
           ref={transcriptHostRef}
           data-testid="main-conversation-pane"
@@ -1718,7 +1707,7 @@ export function AgentChat({
               </p>
             )}
             {messages.map((m) => (
-              <MessageRow key={m.id} focused={Boolean(focusMessageId) && m.id === focusMessageId} message={m} userInitials={userInitials} userId={userId} shared={shared} workspaceId={workspaceId} conversationId={activeConversationId} basePath={basePath} onInspectSubagent={selectChildRun} mentionOptions={mentionOptions} onOpenMentions={loadMentionOptions} onMessageEdited={applyMessageEdit} taskCard={taskCards[m.id]} choices={agentChoices} />
+              <MessageRow key={m.id} focused={(Boolean(focusMessageId) && m.id === focusMessageId) || m.id === highlightedMessageId} message={m} userInitials={userInitials} userId={userId} shared={shared} workspaceId={workspaceId} conversationId={activeConversationId} basePath={basePath} onInspectSubagent={selectChildRun} mentionOptions={mentionOptions} onOpenMentions={loadMentionOptions} onMessageEdited={applyMessageEdit} taskCard={taskCards[m.id]} choices={agentChoices} />
             ))}
 
             {isStreaming && (
@@ -1933,13 +1922,6 @@ export function AgentChat({
               </button>
             </div>
           )}
-          <RecentMentions
-            messages={messages}
-            onInsert={(text) => {
-              setInput((prev) => (prev.trim() ? prev.trimEnd() + " " + text : text))
-              composerRef.current?.focus()
-            }}
-          />
           {showEmptyRailSuggestions && (
             <Suspense fallback={null}>
               <EmptyRailSuggestions
@@ -1961,6 +1943,11 @@ export function AgentChat({
             textareaRef={composerRef}
             value={input}
             onChange={setInput}
+            placeholder={participationView.placeholder}
+            sendTone={participationView.sendTone}
+            sendButtonText={participationView.sendButtonText}
+            sendAriaLabel={participationView.sendAriaLabel}
+            accented={participationView.mentioned}
             mentionOptions={mentionOptions}
             onOpenMentions={loadMentionOptions}
             onSend={() => {
@@ -2030,27 +2017,31 @@ export function AgentChat({
                     onError={setAttachError}
                   />
                 )}
-                {agentChoices.agents.length > 0 && (
-                  <AgentChip choices={agentChoices} value={agentSelection} defaultAgentName={defaultAgentName} disabled={composerDisabled} onChange={setAgentPick} />
-                )}
                 {!accessLost && (
-                  <AgentModeChip
-                    value={agentMode}
+                  <AdaptiveAgentControl
+                    choices={agentChoices}
+                    agentValue={agentSelection}
+                    defaultAgentName={defaultAgentName}
+                    onAgentChange={setAgentPick}
+                    modelVisible={modelPick.visible}
+                    modelValue={modelPick.model}
+                    defaultModelLabel={modelPick.defaultLabel}
+                    onModelChange={modelPick.select}
+                    agentMode={agentMode}
+                    onAgentModeChange={handleAgentModeChange}
+                    shared={shared}
+                    participationView={participationView}
                     disabled={composerDisabled}
-                    onChange={handleAgentModeChange}
                     onInsertMention={() => {
+                      const mentionToken = participationView.quickMentionText
                       setInput((prev) =>
-                        prev.includes(`@${defaultAgentName}`)
+                        prev.toLowerCase().includes(mentionToken.toLowerCase())
                           ? prev
-                          : `@${defaultAgentName} ${prev.trimStart()}`,
+                          : `${mentionToken} ${prev.trimStart()}`,
                       )
                       composerRef.current?.focus()
                     }}
                   />
-                )}
-                <ToolsMenu connectors={agentChoices.connectors} enabled={connectorsEnabledFor(agentSelection, agentChoices.defaultAgentId, agentChoices.agents)} loaded={agentChoices.loaded} />
-                {modelPick.visible && (
-                  <ModelPicker choices={agentChoices} value={modelPick.model} defaultLabel={modelPick.defaultLabel} disabled={composerDisabled} onChange={modelPick.select} />
                 )}
                 <SubagentTeamPill
                   runs={childAgentRuns}
@@ -2191,7 +2182,10 @@ function MessageRow({
           ) : isUser ? (
             <p className="whitespace-pre-wrap break-words">{plainTextOf(message.content)}</p>
           ) : message.content ? (
-            <Markdown>{message.content}</Markdown>
+            <>
+              <Markdown>{message.content}</Markdown>
+              <InlineTurnArtifacts content={message.content} />
+            </>
           ) : phaseLabel ? (
             <p className="flex items-center gap-1.5 text-text-subtle">
               <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />

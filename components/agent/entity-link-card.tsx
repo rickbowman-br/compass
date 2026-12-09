@@ -122,14 +122,14 @@ const subscribeNever = () => () => {}
 // points at its opportunity's discovery page) just to show the same panel.
 const PANEL_ADDRESSED: ReadonlySet<string> = new Set(["solution", "assumption", "feedback", "objective", "keyResult", "roadmapItem", "review"])
 
-export function AgentLink({ href, children }: { href?: string; children?: ReactNode }) {
+export function AgentLink({ href, children, className }: { href?: string; children?: ReactNode; className?: string }) {
   // A GitHub PR link is its own chip (opens the PR sidebar); it never reaches the entity-link path below.
   const pr = href ? parsePullRequestUrl(href) : null
   if (href && pr) return <PullRequestChip href={href} pr={pr}>{children}</PullRequestChip>
-  return <EntityAgentLink href={href}>{children}</EntityAgentLink>
+  return <EntityAgentLink href={href} className={className}>{children}</EntityAgentLink>
 }
 
-function EntityAgentLink({ href, children }: { href?: string; children?: ReactNode }) {
+function EntityAgentLink({ href, children, className }: { href?: string; children?: ReactNode; className?: string }) {
   // Absolute links only count when they point at this same origin, which is only
   // knowable in the browser — resolved after mount so SSR and hydration agree.
   const origin = useSyncExternalStore(subscribeNever, () => window.location.origin, () => null)
@@ -171,5 +171,5 @@ function EntityAgentLink({ href, children }: { href?: string; children?: ReactNo
       panels.openPanel(link.type as PanelType, link.id)
     }
   }
-  return <EntityPill data={pillData(summary, internalHref, labels)} onClick={onClick} dataAttrs={{ "data-entity-card": summary.type }} clientNav />
+  return <EntityPill data={pillData(summary, internalHref, labels)} onClick={onClick} className={className} dataAttrs={{ "data-entity-card": summary.type }} clientNav />
 }

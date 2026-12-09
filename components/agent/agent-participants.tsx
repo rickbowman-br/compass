@@ -45,9 +45,31 @@ type Props = {
 
 const ROSTER_POLL_MS = 10_000
 
-export function AgentParticipantsPanel({ conversationId, workspaceId, userId, compact, onRoster, onAccessLost }: Props) {
+export type ConversationRosterController = {
+  roster: Roster | null
+  busy: boolean
+  error: string | null
+  pick: string
+  setPick: (value: string) => void
+  loadCandidates: () => void
+  inviteSelected: () => Promise<void>
+  removeParticipant: (targetUserId: string, isSelf: boolean) => Promise<void>
+}
+
+export function useConversationRoster({
+  conversationId,
+  workspaceId,
+  open,
+  onRoster,
+  onAccessLost,
+}: {
+  conversationId: string | null
+  workspaceId: string
+  open: boolean
+  onRoster: (roster: Roster | null) => void
+  onAccessLost: (reason: "left" | "removed") => void
+}): ConversationRosterController {
   const [roster, setRoster] = useState<Roster | null>(null)
-  const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pick, setPick] = useState("")
@@ -62,10 +84,11 @@ export function AgentParticipantsPanel({ conversationId, workspaceId, userId, co
   }, [onRoster, onAccessLost, open])
 
   const query = `workspaceId=${encodeURIComponent(workspaceId)}`
-  const base = `/api/agent/conversations/${conversationId}/participants`
+  const base = conversationId ? `/api/agent/conversations/${conversationId}/participants` : null
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
+      if (!base) return
       try {
         const res = await fetch(`${base}?${query}${openRef.current ? "&candidates=1" : ""}`, { signal })
         if (signal?.aborted) return
@@ -91,9 +114,10 @@ export function AgentParticipantsPanel({ conversationId, workspaceId, userId, co
 
   useEffect(() => {
     setRoster(null)
-    setOpen(false)
     setError(null)
+    setPick("")
     onRosterRef.current(null)
+    if (!base) return
     const controller = new AbortController()
     void load(controller.signal)
     const timer = setInterval(() => {
@@ -103,12 +127,12 @@ export function AgentParticipantsPanel({ conversationId, workspaceId, userId, co
       controller.abort()
       clearInterval(timer)
     }
-  }, [load])
+  }, [base, load])
 
-  // Candidates are only fetched while the panel is open, so opening it reloads.
+  // Candidates are only fetched while the panel/popover is open, so opening it reloads.
   useEffect(() => {
-    if (open) void load()
-  }, [open, load])
+    if (open && base) void load()
+  }, [open, base, load])
 
   async function mutate(request: () => Promise<Response>, after?: () => void) {
     setBusy(true)
@@ -133,10 +157,155 @@ export function AgentParticipantsPanel({ conversationId, workspaceId, userId, co
     }
   }
 
+  const inviteSelected = async () => {
+    if (!pick || !base) return
+    await mutate(
+      () =>
+        fetch(`${base}?${query}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ userId: pick }),
+        }),
+      () => setPick(""),
+    )
+    if (base) await load()
+  }
+
+  const removeParticipant = async (targetUserId: string, isSelf: boolean) => {
+    if (!base) return
+    await mutate(
+      () => fetch(`${base}/${targetUserId}?${query}`, { method: "DELETE" }),
+      isSelf ? () => onAccessLostRef.current("left") : undefined,
+    )
+  }
+
+  return {
+    roster,
+    busy,
+    error,
+    pick,
+    setPick,
+    loadCandidates: () => void load(),
+    inviteSelected,
+    removeParticipant,
+  }
+}
+
+export function ParticipantsPopoverBody({
+  conversationId,
+  userId,
+  controller,
+}: {
+  conversationId: string
+  userId: string
+  controller: ConversationRosterController
+}) {
+  const { roster, busy, error, pick, setPick, inviteSelected, removeParticipant } = controller
+  if (!roster || !roster.available || !roster.shareable) return null
+  const isOwner = roster.viewerRole === "OWNER"
+
+  return (
+    <div className="flex flex-col gap-3 text-sm">
+      <p className="text-xs text-text-subtle">
+        Everyone in this conversation can read all of it, including what the agent reads and replies with
+        for any participant. Invite only people who should see that.
+      </p>
+
+      <ul className="flex flex-col gap-1.5" aria-label="Participants">
+        {roster.participants.map((p) => {
+          const isSelf = p.userId === userId
+          return (
+            <li key={p.userId} className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate">
+                {p.name}
+                {isSelf && <span className="text-text-subtle"> (you)</span>}
+              </span>
+              {p.role === "OWNER" && <Badge variant="secondary">Owner</Badge>}
+              {p.role !== "OWNER" && isSelf && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void removeParticipant(p.userId, true)}
+                >
+                  Leave
+                </Button>
+              )}
+              {p.role !== "OWNER" && !isSelf && isOwner && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  aria-label={`Remove ${p.name}`}
+                  onClick={() => void removeParticipant(p.userId, false)}
+                >
+                  Remove
+                </Button>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void inviteSelected()
+        }}
+      >
+        <label className="sr-only" htmlFor={`invite-${conversationId}`}>
+          Invite a workspace member
+        </label>
+        <select
+          id={`invite-${conversationId}`}
+          value={pick}
+          onChange={(e) => setPick(e.target.value)}
+          disabled={busy || !roster.candidates?.length}
+          className="h-8 min-w-0 flex-1 rounded-lg border border-default bg-surface-panel px-2 text-sm text-text-primary"
+        >
+          <option value="">
+            {roster.candidates === undefined
+              ? "Loading…"
+              : roster.candidates.length
+                ? "Invite a workspace member…"
+                : "Everyone in the workspace is already here"}
+          </option>
+          {roster.candidates?.map((c) => (
+            <option key={c.userId} value={c.userId}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <Button type="submit" size="sm" disabled={busy || !pick} className="gap-1">
+          {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <UserPlus className="size-3.5" aria-hidden="true" />}
+          Invite
+        </Button>
+      </form>
+
+      {error && (
+        <p role="alert" className="text-xs text-status-danger">
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
+
+export function AgentParticipantsPanel({ conversationId, workspaceId, userId, compact, onRoster, onAccessLost }: Props) {
+  const [open, setOpen] = useState(false)
+  const controller = useConversationRoster({
+    conversationId,
+    workspaceId,
+    open,
+    onRoster,
+    onAccessLost,
+  })
+  const { roster } = controller
+
   // Not shown before the migration, or for a conversation that can never be shared.
   if (!roster || !roster.available || !roster.shareable) return null
 
-  const isOwner = roster.viewerRole === "OWNER"
   const others = roster.participants.length - 1
 
   return (
@@ -155,103 +324,8 @@ export function AgentParticipantsPanel({ conversationId, workspaceId, userId, co
       </button>
 
       {open && (
-        <div className={`flex flex-col gap-3 border-t border-default ${compact ? "p-3" : "p-4"}`}>
-          <p className="text-xs text-text-subtle">
-            Everyone in this conversation can read all of it, including what the agent reads and replies with
-            for any participant. Invite only people who should see that.
-          </p>
-
-          <ul className="flex flex-col gap-1.5" aria-label="Participants">
-            {roster.participants.map((p) => {
-              const isSelf = p.userId === userId
-              return (
-                <li key={p.userId} className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate">
-                    {p.name}
-                    {isSelf && <span className="text-text-subtle"> (you)</span>}
-                  </span>
-                  {p.role === "OWNER" && <Badge variant="secondary">Owner</Badge>}
-                  {p.role !== "OWNER" && isSelf && (
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() =>
-                        void mutate(
-                          () => fetch(`${base}/${p.userId}?${query}`, { method: "DELETE" }),
-                          () => onAccessLostRef.current("left"),
-                        )
-                      }
-                    >
-                      Leave
-                    </Button>
-                  )}
-                  {p.role !== "OWNER" && !isSelf && isOwner && (
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={busy}
-                      aria-label={`Remove ${p.name}`}
-                      onClick={() => void mutate(() => fetch(`${base}/${p.userId}?${query}`, { method: "DELETE" }))}
-                    >
-                      Remove
-                    </Button>
-                  )}
-                </li>
-              )
-            })}
-          </ul>
-
-          <form
-            className="flex items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (!pick) return
-              void mutate(
-                () =>
-                  fetch(`${base}?${query}`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ userId: pick }),
-                  }),
-                () => setPick(""),
-              )
-            }}
-          >
-            <label className="sr-only" htmlFor={`invite-${conversationId}`}>
-              Invite a workspace member
-            </label>
-            <select
-              id={`invite-${conversationId}`}
-              value={pick}
-              onChange={(e) => setPick(e.target.value)}
-              disabled={busy || !roster.candidates?.length}
-              className="h-8 min-w-0 flex-1 rounded-lg border border-default bg-surface-panel px-2 text-sm text-text-primary"
-            >
-              <option value="">
-                {roster.candidates === undefined
-                  ? "Loading…"
-                  : roster.candidates.length
-                    ? "Invite a workspace member…"
-                    : "Everyone in the workspace is already here"}
-              </option>
-              {roster.candidates?.map((c) => (
-                <option key={c.userId} value={c.userId}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            <Button type="submit" size="sm" disabled={busy || !pick} className="gap-1">
-              {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <UserPlus className="size-3.5" aria-hidden="true" />}
-              Invite
-            </Button>
-          </form>
-
-          {error && (
-            <p role="alert" className="text-xs text-status-danger">
-              {error}
-            </p>
-          )}
+        <div className={`border-t border-default ${compact ? "p-3" : "p-4"}`}>
+          <ParticipantsPopoverBody conversationId={conversationId} userId={userId} controller={controller} />
         </div>
       )}
     </div>
