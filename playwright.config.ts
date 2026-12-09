@@ -87,6 +87,13 @@ export default defineConfig({
     `${process.cwd()}/.worktrees/**`,
   ],
 
+  use: {
+    // Prevent Chromium crashes in containers with a small default /dev/shm (64 MiB).
+    launchOptions: {
+      args: ["--disable-dev-shm-usage"],
+    },
+  },
+
   ...(functional && {
     globalSetup: "./e2e/functional/global-setup.ts",
     globalTeardown: "./e2e/functional/global-teardown.ts",

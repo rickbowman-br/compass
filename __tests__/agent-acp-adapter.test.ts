@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest"
 import {
+  ACP_DEVELOPER_EXTRA_PATHS,
   ACP_SDK_VERSION,
+  ACP_SHARED_BROWSERS_PATH,
   AcpEventMapper,
+  ANTIGRAVITY_EXECUTION_NOTE,
   acpProcessEnv,
   applyRequestedAcpModel,
   buildAcpMcpServers,
@@ -19,12 +22,13 @@ import {
   webSearchModeFromEnv,
 } from "../scripts/agent/acp-adapter"
 import { ACP_SDK_PINNED_VERSION } from "@/lib/agent-acp-profiles"
-import { SANDBOX_DEPENDENCIES } from "@/lib/agent-sandbox"
+import { SANDBOX_DEPENDENCIES, SHARED_BROWSERS_PATH } from "@/lib/agent-sandbox"
 
 describe("ACP SDK version pin", () => {
   it("keeps adapter, profile registry, and sandbox dependencies in lockstep", () => {
     expect(ACP_SDK_VERSION).toBe(ACP_SDK_PINNED_VERSION)
     expect(SANDBOX_DEPENDENCIES["@agentclientprotocol/sdk"]).toBe(ACP_SDK_PINNED_VERSION)
+    expect(ACP_SHARED_BROWSERS_PATH).toBe(SHARED_BROWSERS_PATH)
   })
 })
 
@@ -445,18 +449,61 @@ describe("ACP MCP servers, process env, and session envelope", () => {
     const baseEnv = { PATH: "/usr/bin", MCP_TOKEN: "secret_mcp", AGENT_RUN_TOKEN: "secret_run", ANTHROPIC_API_KEY: "sk-ant" }
     const agyEnv = acpProcessEnv({ profile: "antigravity", baseEnv, stateDir: "/vercel/sandbox/.acp-home" })
     expect(agyEnv.HOME).toBe("/vercel/sandbox/.acp-home")
+    expect(agyEnv.PATH).toBe("/usr/bin")
     expect(agyEnv.MCP_TOKEN).toBeUndefined()
     expect(agyEnv.AGENT_RUN_TOKEN).toBeUndefined()
     expect(agyEnv.ANTHROPIC_API_KEY).toBeUndefined()
 
     const ocSubEnv = acpProcessEnv({ profile: "opencode-acp", baseEnv, stateDir: "/vercel/sandbox/.acp-state" })
     expect(ocSubEnv.XDG_DATA_HOME).toBe("/vercel/sandbox/.acp-state/data")
+    expect(ocSubEnv.PATH).toBe("/usr/bin")
     expect(ocSubEnv.AI_GATEWAY_API_KEY).toBeUndefined()
     expect(ocSubEnv.OPENCODE_CONFIG_CONTENT).toBeUndefined()
 
     const ocGwEnv = acpProcessEnv({ profile: "opencode-acp", baseEnv, stateDir: "/vercel/sandbox/.acp-state", gatewayApiKey: "vck_test" })
     expect(ocGwEnv.AI_GATEWAY_API_KEY).toBe("vck_test")
     expect(ocGwEnv.OPENCODE_CONFIG_CONTENT).toContain("AI_GATEWAY_API_KEY")
+  })
+
+  it("sets PLAYWRIGHT_BROWSERS_PATH and appends Postgres 16 bin paths in DEVELOPER sandboxes", () => {
+    const devDefault = acpProcessEnv({
+      profile: "antigravity",
+      baseEnv: { PATH: "/usr/local/bin:/usr/bin" },
+      stateDir: "/vercel/sandbox/.acp-home",
+      sandboxClass: "DEVELOPER",
+    })
+    expect(devDefault.PLAYWRIGHT_BROWSERS_PATH).toBe(SHARED_BROWSERS_PATH)
+    for (const extra of ACP_DEVELOPER_EXTRA_PATHS) {
+      expect(devDefault.PATH.split(":")).toContain(extra)
+    }
+
+    const devOverride = acpProcessEnv({
+      profile: "opencode-acp",
+      baseEnv: { PATH: "/usr/local/bin:/usr/bin:/usr/lib/postgresql/16/bin", PLAYWRIGHT_BROWSERS_PATH: "/custom/pw" },
+      stateDir: "/vercel/sandbox/.acp-state",
+      sandboxClass: "DEVELOPER",
+    })
+    expect(devOverride.PLAYWRIGHT_BROWSERS_PATH).toBe("/custom/pw")
+    const pathParts = devOverride.PATH.split(":")
+    for (const extra of ACP_DEVELOPER_EXTRA_PATHS) {
+      expect(pathParts).toContain(extra)
+    }
+    // Never duplicates an entry already present in PATH.
+    expect(pathParts.filter((p) => p === "/usr/lib/postgresql/16/bin")).toHaveLength(1)
+
+    const stdEnv = acpProcessEnv({
+      profile: "antigravity",
+      baseEnv: { PATH: "/usr/local/bin:/usr/bin" },
+      stateDir: "/vercel/sandbox/.acp-home",
+      sandboxClass: "STANDARD",
+    })
+    expect(stdEnv.PATH).toBe("/usr/local/bin:/usr/bin")
+    expect(stdEnv.PLAYWRIGHT_BROWSERS_PATH).toBeUndefined()
+  })
+
+  it("warns Antigravity not to yield end_turn while background commands are running", () => {
+    expect(ANTIGRAVITY_EXECUTION_NOTE).toContain("end_turn")
+    expect(ANTIGRAVITY_EXECUTION_NOTE).toContain("manage_task")
   })
 
   it("forwards only the GitHub allowlist when a github input is given, and still scrubs Compass internals", () => {

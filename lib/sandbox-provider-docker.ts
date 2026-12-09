@@ -30,6 +30,7 @@ import type {
  *   AGENT_SANDBOX_DOCKER_NETWORK   network to attach non-isolated sandboxes to (default: the runtime's default)
  *   AGENT_SANDBOX_DOCKER_MEMORY    `--memory` value, e.g. `4g`
  *   AGENT_SANDBOX_DOCKER_CPUS      `--cpus` value, e.g. `2`
+ *   AGENT_SANDBOX_DOCKER_SHM_SIZE  `--shm-size` value, default `512m` (set to `default` or `off` to omit)
  *   AGENT_SANDBOX_DOCKER_EGRESS    `unrestricted` to accept allowlist policies without enforcing them
  *
  * Detached commands survive the request that started them: the command runs under a small wrapper that records stdout, stderr and the exit
@@ -84,6 +85,7 @@ export class DockerEgressUnenforceableError extends Error {
 const DEFAULT_BIN = "docker"
 const DEFAULT_USER = "vercel-sandbox"
 const DEFAULT_WORKDIR = "/vercel/sandbox"
+export const DEFAULT_DOCKER_SHM_SIZE = "512m"
 const DEADLINE_FILE = "/tmp/.compass-deadline"
 const CMD_ROOT = "/tmp/.compass-cmd"
 const LABEL_NAME = "compass.sandbox-name"
@@ -92,7 +94,14 @@ const LABEL_MANAGED = "compass.sandbox"
 const LOG_POLL_MS = 400
 const EXIT_NOT_FOUND = 66
 
-type Settings = { bin: string; user: string; workdir: string; network: string | undefined; memory: string | undefined; cpus: string | undefined; egressUnrestricted: boolean }
+type Settings = { bin: string; user: string; workdir: string; network: string | undefined; memory: string | undefined; cpus: string | undefined; shmSize: string | undefined; egressUnrestricted: boolean }
+
+function parseShmSize(raw: string | undefined): string | undefined {
+  if (!raw) return DEFAULT_DOCKER_SHM_SIZE
+  const lower = raw.toLowerCase()
+  if (lower === "default" || lower === "off" || lower === "0") return undefined
+  return raw
+}
 
 function settings(env: NodeJS.ProcessEnv): Settings {
   const read = (key: string) => env[key]?.trim() || undefined
@@ -103,6 +112,7 @@ function settings(env: NodeJS.ProcessEnv): Settings {
     network: read("AGENT_SANDBOX_DOCKER_NETWORK"),
     memory: read("AGENT_SANDBOX_DOCKER_MEMORY"),
     cpus: read("AGENT_SANDBOX_DOCKER_CPUS"),
+    shmSize: parseShmSize(read("AGENT_SANDBOX_DOCKER_SHM_SIZE")),
     egressUnrestricted: read("AGENT_SANDBOX_DOCKER_EGRESS")?.toLowerCase() === "unrestricted",
   }
 }
@@ -453,6 +463,7 @@ export function createDockerSandboxProvider(opts?: { cli?: ContainerCli; env?: N
         ...(options.persistent ? [] : ["--rm"]),
         "--pids-limit",
         "4096",
+        ...(cfg.shmSize ? ["--shm-size", cfg.shmSize] : []),
         ...(cfg.memory ? ["--memory", cfg.memory] : []),
         ...(cfg.cpus ? ["--cpus", cfg.cpus] : []),
         ...(policy === "deny-all" ? ["--network", "none"] : cfg.network ? ["--network", cfg.network] : []),

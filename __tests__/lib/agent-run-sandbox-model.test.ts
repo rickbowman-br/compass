@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  acpDeveloperSandboxPrompt,
   buildAgentEnv,
   DEVELOPER_MAX_TURNS,
   MIN_AGENT_TURN_TIMEOUT_MS,
@@ -172,5 +173,71 @@ describe("resolveAgentTurnTimeoutMs & buildAgentEnv AGENT_TURN_TIMEOUT_MS", () =
     expect("AGENT_TURN_TIMEOUT_MS" in buildAgentEnv({ ...base, harness: "antigravity" })).toBe(false)
     expect("AGENT_TURN_TIMEOUT_MS" in buildAgentEnv({ ...base, harness: "opencode-acp" })).toBe(false)
     expect("AGENT_TURN_TIMEOUT_MS" in buildAgentEnv({ ...base, harness: "opencode", gatewayApiKey: "g" })).toBe(false)
+  })
+})
+
+describe("ACP DEVELOPER sandbox operating brief", () => {
+  it("injects accurate developer capabilities and runtime brief for ACP DEVELOPER runs with and without GitHub", () => {
+    for (const harness of ["antigravity", "opencode-acp"] as const) {
+      // With GitHub configured (PR #753 acpShell path): forwards GitHub/npm tokens and includes both GitHub shell + ACP operating brief.
+      const withGithub = buildAgentEnv({
+        ...base,
+        harness,
+        developer: { enabled: true, npmToken: "npm_secret" },
+        githubEnv: { GH_TOKEN: "ghs_secret", AGENT_GITHUB_REPOS: "rbcodelabs/compass" },
+      })
+      expect(withGithub.AGENT_SANDBOX_CLASS).toBe("DEVELOPER")
+      expect(withGithub.GH_TOKEN).toBe("ghs_secret")
+      expect(withGithub.NPM_TOKEN).toBe("npm_secret")
+      for (const prompt of [
+        withGithub.AGENT_SYSTEM_PROMPT,
+        // Without GitHub configured (non-GitHub ACP DEVELOPER path): no tokens forwarded, accurate local shell/filesystem framing + ACP operating brief.
+        (() => {
+          const withoutGithub = buildAgentEnv({
+            ...base,
+            harness,
+            developer: { enabled: true, npmToken: "npm_secret" },
+          })
+          expect(withoutGithub.AGENT_SANDBOX_CLASS).toBe("DEVELOPER")
+          expect(withoutGithub.GH_TOKEN).toBeUndefined()
+          expect(withoutGithub.NPM_TOKEN).toBeUndefined()
+          expect(withoutGithub.AGENT_SYSTEM_PROMPT).toContain(
+            "Available host capabilities: compass.product_state, local workspace filesystem tools, and a developer sandbox shell.",
+          )
+          return withoutGithub.AGENT_SYSTEM_PROMPT
+        })(),
+      ]) {
+        expect(prompt).not.toContain("Unavailable capabilities include local files, shell")
+        expect(prompt).not.toContain("invoke a Skill or filesystem tool")
+        expect(prompt).not.toContain("ghs_secret")
+        expect(prompt).not.toContain("npm_secret")
+        expect(prompt).toContain("/vercel/sandbox/repos/<repo>")
+        expect(prompt).toContain("end_turn")
+        expect(prompt).toContain("manage_task")
+        expect(prompt).toContain("PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright")
+        expect(prompt).toContain("--disable-dev-shm-usage")
+        expect(prompt).toContain("/usr/lib/postgresql/16/bin")
+        expect(prompt).toContain("/home/vercel-sandbox/pg-baked")
+        expect(prompt).toContain("/opt/node/22.22.1/bin")
+        expect(prompt).toContain("mcp_compass_bridge_call_mcp_tool")
+        expect(prompt).toContain("single-quoted HTML attributes")
+      }
+      expect(withGithub.AGENT_SYSTEM_PROMPT).toContain("`rbcodelabs/compass`")
+    }
+  })
+
+  it("keeps STANDARD ACP runs restricted without the developer operating brief", () => {
+    for (const developer of [undefined, { enabled: false }]) {
+      const env = buildAgentEnv({ ...base, harness: "antigravity", developer })
+      expect(env.AGENT_SANDBOX_CLASS).toBe("STANDARD")
+      expect(env.AGENT_SYSTEM_PROMPT).toContain("Unavailable capabilities include local files, shell")
+      expect(env.AGENT_SYSTEM_PROMPT).toContain("invoke a Skill or filesystem tool")
+      expect(env.AGENT_SYSTEM_PROMPT).not.toContain("Developer sandbox environment")
+    }
+  })
+
+  it("omits approved repo sentence when none are provided", () => {
+    expect(acpDeveloperSandboxPrompt()).not.toContain("Approved repositories:")
+    expect(acpDeveloperSandboxPrompt(["acme/web"])).toContain("Approved repositories: `acme/web`.")
   })
 })

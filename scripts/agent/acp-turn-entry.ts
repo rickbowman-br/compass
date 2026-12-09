@@ -282,6 +282,7 @@ async function main(): Promise<void> {
     profile,
     baseEnv: process.env,
     stateDir,
+    sandboxClass,
     gatewayApiKey,
     ...(githubWorkdir ? { github: { ghToken: process.env.GH_TOKEN!.trim(), npmToken: process.env.NPM_TOKEN?.trim() || undefined } } : {}),
   })

@@ -32,7 +32,10 @@ export const ANTIGRAVITY_MCP_FALLBACK_NOTE =
   `{"server":"<serverName>","tool":"<toolName>","argsJson":"{...}"} to invoke it.`
 
 export const ANTIGRAVITY_EXECUTION_NOTE =
-  `Antigravity execution note: Before multi-step tool runs and between major phases, emit a brief 1-sentence prose status update so the user can follow progress live instead of seeing only silent tool calls. Batch independent read, search, and MCP tool calls in parallel within the same turn whenever one call does not depend on another's output.`
+  `Antigravity execution note: Before multi-step tool runs and between major phases, emit a brief 1-sentence prose status update so the user can follow progress live instead of seeing only silent tool calls. ` +
+  `Batch independent read, search, and MCP tool calls in parallel within the same turn whenever one call does not depend on another's output. ` +
+  `Compass ACP turns terminate the agent process immediately on end_turn — reactive wakeup does NOT fire after you stop calling tools. ` +
+  `Never yield a final response while a non-daemon run_command task (such as a build, typecheck, lint, or test suite) is still running; stay in the turn and poll/wait via manage_task until it completes.`
 
 export type AcpProfileId = "antigravity" | "opencode-acp"
 
@@ -258,7 +261,6 @@ function isNativeWebSearchTool(rawName: string): boolean {
 
 /** Root-owned git config written by acp-turn-entry.ts (mirrors JAIL_GITCONFIG in github-access.ts; a test keeps them equal). */
 const ACP_GIT_CONFIG_SYSTEM = "/etc/agent-git/gitconfig"
-const ACP_SHARED_BROWSERS_PATH = "/opt/ms-playwright"
 
 const COMMAND_INPUT_KEYS = ["command", "cmd", "commandLine", "CommandLine", "script"]
 
@@ -558,6 +560,23 @@ export function classifyAcpError(error: unknown, profile: AcpProfileId): Classif
 // ── scrubbed child environment ──────────────────────────────────────────────
 
 const FORWARDED_BASE_VARS = ["PATH", "LANG", "LC_ALL", "TZ", "TMPDIR", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"] as const
+const DEFAULT_BASE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+/** World-readable Chromium cache baked into the golden image (mirrors lib/agent-sandbox.ts SHARED_BROWSERS_PATH). */
+export const ACP_SHARED_BROWSERS_PATH = "/opt/ms-playwright"
+/** Postgres server binary directories (Debian PGDG and Amazon Linux) added to PATH in DEVELOPER sandboxes. */
+export const ACP_DEVELOPER_EXTRA_PATHS = ["/usr/lib/postgresql/16/bin", "/usr/pgsql-16/bin"] as const
+
+function appendPathEntries(basePath: string | undefined, extraEntries: readonly string[]): string {
+  const existing = (basePath || DEFAULT_BASE_PATH).split(":").filter(Boolean)
+  const seen = new Set(existing)
+  for (const entry of extraEntries) {
+    if (!seen.has(entry)) {
+      existing.push(entry)
+      seen.add(entry)
+    }
+  }
+  return existing.join(":")
+}
 
 /**
  * Builds the scrubbed environment for the spawned ACP child process.
@@ -566,11 +585,15 @@ const FORWARDED_BASE_VARS = ["PATH", "LANG", "LC_ALL", "TZ", "TMPDIR", "NODE_EXT
  * - `antigravity`: isolates via `HOME = stateDir` (`agy` rejects absolute `--app-data-dir`).
  * - `opencode-acp`: isolates via `XDG_*_HOME` under `stateDir`, optionally forwarding
  *   `AI_GATEWAY_API_KEY` only when falling back from subscription `auth.json`.
+ * - Sets `PLAYWRIGHT_BROWSERS_PATH` (default `/opt/ms-playwright`) because overriding `HOME`
+ *   otherwise hides the pre-installed Chromium cache, and appends PostgreSQL 16 server bin
+ *   directories to `PATH` in `DEVELOPER` sandboxes.
  */
 export function acpProcessEnv(opts: {
   profile: AcpProfileId
   baseEnv: Record<string, string | undefined>
   stateDir: string
+  sandboxClass?: AcpSandboxClass
   gatewayApiKey?: string
   /**
    * DEVELOPER-class GitHub push (set only after acp-turn-entry.ts wrote the git config). Forwards exactly the GitHub token pair, the
@@ -583,6 +606,10 @@ export function acpProcessEnv(opts: {
     const value = opts.baseEnv[key]
     if (value) env[key] = value
   }
+  if (opts.sandboxClass === "DEVELOPER") {
+    env.PATH = appendPathEntries(env.PATH, ACP_DEVELOPER_EXTRA_PATHS)
+    env.PLAYWRIGHT_BROWSERS_PATH = opts.baseEnv.PLAYWRIGHT_BROWSERS_PATH?.trim() || ACP_SHARED_BROWSERS_PATH
+  }
   if (opts.github) {
     env.GH_TOKEN = opts.github.ghToken
     env.GITHUB_TOKEN = opts.github.ghToken
@@ -590,7 +617,7 @@ export function acpProcessEnv(opts: {
     env.GIT_TERMINAL_PROMPT = "0"
     env.GH_PROMPT_DISABLED = "1"
     env.GH_NO_UPDATE_NOTIFIER = "1"
-    env.PLAYWRIGHT_BROWSERS_PATH = ACP_SHARED_BROWSERS_PATH
+    env.PLAYWRIGHT_BROWSERS_PATH = opts.baseEnv.PLAYWRIGHT_BROWSERS_PATH?.trim() || ACP_SHARED_BROWSERS_PATH
     if (opts.github.npmToken) env.NPM_TOKEN = opts.github.npmToken
   }
   if (opts.profile === "antigravity") {

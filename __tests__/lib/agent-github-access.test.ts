@@ -83,11 +83,13 @@ describe("buildAgentEnv for ACP DEVELOPER with GitHub", () => {
     expect(env.AGENT_SYSTEM_PROMPT).not.toContain("GitHub and the shell")
   })
 
-  it("ACP DEVELOPER without an approved repo or token gets no GitHub and the old prompt", () => {
+  it("ACP DEVELOPER without an approved repo or token gets no GitHub, marks GitHub unavailable, and still gets the developer sandbox brief", () => {
     const env = buildAgentEnv({ ...base, harness: "antigravity", githubEnv: {}, developer: { enabled: true } })
     expect(env).not.toHaveProperty("GH_TOKEN")
     expect(env).not.toHaveProperty("AGENT_GITHUB_SHELL")
-    expect(env.AGENT_SYSTEM_PROMPT).toContain("Unavailable capabilities include local files, shell, GitHub")
+    expect(env.AGENT_SYSTEM_PROMPT).toContain("Unavailable capabilities include GitHub, Jira, Vercel, Obsidian")
+    expect(env.AGENT_SYSTEM_PROMPT).not.toContain("GitHub and the shell")
+    expect(env.AGENT_SYSTEM_PROMPT).toContain("## Developer sandbox environment")
   })
 
   it("ACP DEVELOPER egress reaches GitHub and the package hosts; STANDARD does not", () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import {
+  DEFAULT_DOCKER_SHM_SIZE,
   DockerEgressUnenforceableError,
   DockerSandboxImageMissingError,
   DockerSandboxNotFoundError,
@@ -61,11 +62,24 @@ describe("docker sandbox provider: boot", () => {
     expect(run).toContain("compass.tag.run=r1")
     expect(run).toContain("COMPASS_SANDBOX_GRACE_S=120")
     expect(run).toContain("compass-agent-golden:1")
+    expect(run[run.indexOf("--shm-size") + 1]).toBe(DEFAULT_DOCKER_SHM_SIZE)
     expect(run[run.indexOf("-w") + 1]).toBe("/vercel/sandbox")
     expect(box.name).toBe("run-1")
     expect(box.status).toBe("running")
     expect(box.tags).toEqual({ run: "r1" })
     expect(box.expiresAt).toBeInstanceOf(Date)
+  })
+
+  it("supports overriding or disabling --shm-size via AGENT_SANDBOX_DOCKER_SHM_SIZE", async () => {
+    const custom = fakeCli([(args) => (is("inspect")(args) ? ok(inspectJson("running")) : undefined)])
+    await createDockerSandboxProvider({ cli: custom.cli, env: E({ AGENT_SANDBOX_DOCKER_SHM_SIZE: "256m" }) }).boot(bootOptions)
+    expect(custom.calls[0].args[custom.calls[0].args.indexOf("--shm-size") + 1]).toBe("256m")
+
+    for (const offValue of ["default", "off", "0"]) {
+      const disabled = fakeCli([(args) => (is("inspect")(args) ? ok(inspectJson("running")) : undefined)])
+      await createDockerSandboxProvider({ cli: disabled.cli, env: E({ AGENT_SANDBOX_DOCKER_SHM_SIZE: offValue }) }).boot(bootOptions)
+      expect(disabled.calls[0].args).not.toContain("--shm-size")
+    }
   })
 
   it("keeps a persistent sandbox's disk (no --rm) and applies resource and network settings", async () => {
