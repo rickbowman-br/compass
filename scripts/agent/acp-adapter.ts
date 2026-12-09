@@ -315,7 +315,12 @@ export function evaluateAcpPermission(
     return selectPermissionOption(request.options, true)
   }
   if (policy.sandboxClass === "DEVELOPER") {
-    const kind = request.toolCall?.kind?.toLowerCase() ?? "other"
+    // `agy` runs shell commands inside its own terminal sandbox and, for a command that would leave it (e.g. `pg_ctl start`
+    // binding a port, or writing outside the workspace), asks permission for `unsandboxed(<command>)`. That request is not
+    // reliably tagged `kind: "execute"`, and denying it makes agy report "permission check failed ... user denied permission".
+    // This DEVELOPER sandbox is already the isolation boundary, so treat it as the execute it is (bash-guard still applies).
+    const declaredKind = request.toolCall?.kind?.toLowerCase() ?? "other"
+    const kind = /unsandboxed/i.test(`${request.toolCall?.name ?? ""} ${request.toolCall?.title ?? ""}`) ? "execute" : declaredKind
     if (DEVELOPER_ALLOWED_KINDS.has(kind)) {
       if (kind === "execute" && policy.githubShell === true) {
         const command = extractExecuteCommand(request.toolCall?.rawInput)

@@ -320,15 +320,23 @@ async function main(): Promise<void> {
 
   const app = acp
     .client({ name: "compass" })
-    .onRequest(acp.CLIENT_METHODS.session_request_permission, ({ params }) =>
-      evaluateAcpPermission(params as AcpPermissionRequestLike, {
+    .onRequest(acp.CLIENT_METHODS.session_request_permission, ({ params }) => {
+      const request = params as AcpPermissionRequestLike
+      const outcome = evaluateAcpPermission(request, {
         sandboxClass,
         allowedMcpServers,
         allowBridgeTool: Boolean(mcpBridge),
         allowNativeWebSearch,
         githubShell: Boolean(githubWorkdir),
-      }),
-    )
+      })
+      const picked = outcome.outcome
+      const selected = picked.outcome === "selected" ? request.options?.find((o) => o.optionId === picked.optionId) : undefined
+      if (!selected || selected.kind?.startsWith("reject")) {
+        // Never log rawInput (it can carry commands with secrets); the shape is what's needed to see why a request was refused.
+        note(`permission request denied: name=${request.toolCall?.name ?? "-"} title=${request.toolCall?.title ?? "-"} kind=${request.toolCall?.kind ?? "-"}`)
+      }
+      return outcome
+    })
     .onNotification(acp.CLIENT_METHODS.session_update, ({ params }) => {
       if (replayingHistory) return
       const update = (params as { update?: AcpSessionUpdateLike } | undefined)?.update

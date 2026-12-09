@@ -208,6 +208,14 @@ describe("evaluateAcpPermission", () => {
     ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } })
   })
 
+  it("treats agy's unsandboxed(<command>) request as an execute in DEVELOPER (any kind) and still denies it in STANDARD", () => {
+    const req = { toolCall: { title: "unsandboxed(pg_ctl start)", kind: "other" }, options }
+    expect(evaluateAcpPermission(req, { sandboxClass: "DEVELOPER", allowedMcpServers: ["compass"] })).toEqual({ outcome: { outcome: "selected", optionId: "allow" } })
+    expect(evaluateAcpPermission(req, { sandboxClass: "STANDARD", allowedMcpServers: ["compass"] })).toEqual({ outcome: { outcome: "selected", optionId: "deny" } })
+    const blocked = { toolCall: { name: "unsandboxed", kind: "other", rawInput: { command: "git push origin main" } }, options }
+    expect(evaluateAcpPermission(blocked, { sandboxClass: "DEVELOPER", allowedMcpServers: ["compass"], githubShell: true })).toEqual({ outcome: { outcome: "selected", optionId: "deny" } })
+  })
+
   describe("DEVELOPER execute with a command string (bash-guard)", () => {
     const policy = { sandboxClass: "DEVELOPER" as const, allowedMcpServers: ["compass"], githubShell: true }
     const allow = { outcome: { outcome: "selected", optionId: "allow" } }
