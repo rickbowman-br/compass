@@ -28,5 +28,5 @@ export async function PUT(req: NextRequest) {
   }
   const result = await getArtifactStorage().put(grant.pathname, bytes, grant.contentType, { overwrite: false })
   if (result.created === false) return NextResponse.json({ error: "This upload was already used" }, { status: 409, headers: noStore })
-  return new NextResponse(null, { status: 201, headers: noStore })
+  return new NextResponse(null, { status: 200, headers: noStore }) // 200, not 201: the prepare-upload tools tell agents "success is HTTP 200"
 }

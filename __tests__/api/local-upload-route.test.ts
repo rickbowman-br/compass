@@ -30,7 +30,7 @@ describe("PUT /api/storage/local-upload", () => {
   afterEach(async () => { vi.unstubAllEnvs(); await rm("/tmp/compass-artifacts/docs/00000000-0000-4000-8000-000000000000", { recursive: true, force: true }) })
 
   it("writes the object once, then refuses a replay", async () => {
-    expect((await PUT(request(grantToken()))).status).toBe(201)
+    expect((await PUT(request(grantToken()))).status).toBe(200)
     expect(await getArtifactStorage().get(PATH)).toEqual(bytes)
     expect((await PUT(request(grantToken()))).status).toBe(409)
   })
