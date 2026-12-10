@@ -419,6 +419,7 @@ const KNOWN_PRISMA_CREATE_SITES: Record<string, number> = {
   "__tests__/okr-objective-reorder.integration.test.ts": 1, // Objective reorder fixtures use the disposable workspace row
   "__tests__/okr-reorder.integration.test.ts": 2, // reorder fixtures scoped to the disposable workspace created by the suite
   "__tests__/opportunity-export-bundle.integration.test.ts": 4, // objective + two scope solutions (workspaceId derived from the created workspace/opportunity row) + one sibling solution under a sibling opportunity
+  "__tests__/opportunity-export-routes.integration.test.ts": 3, // source objective + source solution + destination objective (each workspaceId derived from created workspace/opportunity row)
   "__tests__/opportunity-export-scope.integration.test.ts": 4, // objective + two scope solutions (workspaceId derived from the created workspace/opportunity row) + one sibling solution under a sibling opportunity
   "__tests__/opportunity-import.integration.test.ts": 3, // source objective + source solution + destination objective (each workspaceId derived from the created workspace/opportunity row)
   "__tests__/preview-automation-qa/postgres-integration.test.ts": 1,

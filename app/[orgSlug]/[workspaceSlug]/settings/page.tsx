@@ -32,6 +32,7 @@ import { ThinkingModelPanel } from "@/components/settings/thinking-model-panel";
 import { inspectStoredLabels, resolveThinkingModel } from "@/lib/thinking-model/resolve";
 import { DeleteWorkspacePanel } from "@/components/settings/delete-workspace-panel";
 import { ExportWorkspacePanel } from "@/components/settings/export-workspace-panel";
+import { ScopedOpportunityTransferPanel } from "@/components/settings/scoped-opportunity-transfer-panel";
 import { WorkspaceScoringPanel } from "@/components/scoring-models/workspace-scoring-panel";
 import type { ApiKeyRow } from "@/components/settings/manage-api-keys-panel";
 import type {
@@ -258,7 +259,7 @@ export default async function SettingsPage({ params }: Props) {
   // admin or org admin) — which is exactly what canManageCapabilityPacks is.
   // Skipping the queries for non-admins also keeps two round-trips off the page
   // for the majority of viewers who will never see the section.
-  const [rawFeedbackSources, rawFeedbackArtifacts] = canManageCapabilityPacks
+  const [rawFeedbackSources, rawFeedbackArtifacts, rawExportOpportunities] = canManageCapabilityPacks
     ? await Promise.all([
         prisma.feedbackSource.findMany({
           where: { workspaceId: workspace.id },
@@ -290,8 +291,18 @@ export default async function SettingsPage({ params }: Props) {
           orderBy: { updatedAt: "desc" },
           select: { id: true, title: true },
         }),
+        prisma.opportunity.findMany({
+          where: { workspaceId: workspace.id },
+          orderBy: { updatedAt: "desc" },
+          select: { id: true, title: true, seqPrefix: true, seqNumber: true },
+        }),
       ])
-    : [[], []];
+    : [[], [], []];
+  const exportableOpportunities = rawExportOpportunities.map((opp) => ({
+    id: opp.id,
+    title: opp.title,
+    displayId: opp.seqPrefix && opp.seqNumber != null ? `${opp.seqPrefix}-${opp.seqNumber}` : null,
+  }));
   const feedbackSources: FeedbackSourceRow[] = rawFeedbackSources.map((source) => ({
     id: source.id,
     name: source.name,
@@ -571,8 +582,15 @@ export default async function SettingsPage({ params }: Props) {
       </SettingsSection>
 
       {canManageCapabilityPacks && (
-        <SettingsSection title="Export" description="Download a portable copy of this workspace — for backup, or to move it to another organization.">
-          <ExportWorkspacePanel orgSlug={orgSlug} workspaceSlug={workspaceSlug} />
+        <SettingsSection title="Export &amp; Import" description="Download a portable copy of this workspace, or export and stage-import a single bounded subtree.">
+          <div className="flex flex-col gap-5">
+            <ExportWorkspacePanel orgSlug={orgSlug} workspaceSlug={workspaceSlug} />
+            <ScopedOpportunityTransferPanel
+              orgSlug={orgSlug}
+              workspaceSlug={workspaceSlug}
+              opportunities={exportableOpportunities}
+            />
+          </div>
         </SettingsSection>
       )}
 
