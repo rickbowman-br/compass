@@ -12,7 +12,7 @@
 
 import net from "node:net"
 
-export type SocketRunEventType = "status" | "agent" | "result" | "error" | "heartbeat"
+export type SocketRunEventType = "status" | "agent" | "result" | "error" | "heartbeat" | "docs"
 
 /** One event larger than this is replaced by a marker rather than blowing the batch (same cap as run-reporter.ts). */
 const MAX_EVENT_BYTES = 64 * 1024

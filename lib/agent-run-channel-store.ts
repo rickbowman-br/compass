@@ -6,6 +6,7 @@
 import type { AppPrismaClient } from "@/lib/db"
 import { AgentRunError, appendAgentRunEvents, finalizeAgentRun, recordAgentRunHeartbeat } from "@/lib/agent-runs"
 import type { RunChannelStore } from "@/lib/agent-run-channel"
+import { settleRunDocs } from "@/lib/agent-run-docs-channel"
 
 export function createPrismaRunChannelStore(prisma: AppPrismaClient, now: () => Date = () => new Date()): RunChannelStore {
   return {
@@ -63,6 +64,10 @@ export function createPrismaRunChannelStore(prisma: AppPrismaClient, now: () => 
 
     async finalize(runId, outcome) {
       await finalizeAgentRun({ prisma, runId, ...outcome })
+    },
+
+    async settleDocs(runId) {
+      return settleRunDocs(prisma, runId)
     },
 
     async listAdoptable(limit) {

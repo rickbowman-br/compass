@@ -645,7 +645,8 @@ export async function handleThreadsGetLog(
     const events = await prisma.agentRunEvent.findMany({
       where: {
         runId: { in: runIds },
-        ...(args.type ? { type: args.type } : {}),
+        // `docs` events carry the run channel's doc-tree upload: state for the reconciler, never part of a thread's transcript.
+        type: args.type && args.type !== "docs" ? args.type : { not: "docs" },
       },
       orderBy: [{ createdAt: "desc" }, { seq: "desc" }],
       take: rawLimit,

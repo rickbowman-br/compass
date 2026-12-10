@@ -337,8 +337,28 @@ experimental, off-by-default reader for that case.
   if the server dies before storing it (no ack-level durability). Sequence numbers are assigned by the reporter and the server assumes a
   single agent process per run; a restart of the agent process that resets its counter, or two processes publishing the same run, is not
   handled (no multi-process seq restart).
+- **Saving docs over the channel:** the HTTP path ends a turn by POSTing the agent's final doc tree to a callback route, which a sandbox
+  that cannot reach Compass's origin cannot do. Over the channel the same body travels as `docs` events instead:
+  `scripts/agent/docs-channel.ts` (sandbox side) gzips it and cuts it into pieces that fit the per-event cap, then sends a `commit`
+  naming the piece count, the compressed size and a SHA-256. The app (`lib/agent-run-docs-channel.ts`) reconciles only from a commit
+  whose pieces are all present and whose digest matches, so a truncated upload can never look complete (a missing file would otherwise
+  become a delete). It then runs the body through exactly the checks and reconciler the HTTP route uses (`assertRunMayReconcileDocs`
+  and `reconcileDocsBody` in `lib/agent-docs-callback.ts`, including the read-only-agent refusal), records the outcome on the commit
+  event, drops the pieces' content, and appends any conflict notice to the answer when it finalizes the run. A failure that cannot be
+  determined degrades to the same "may not have saved" notice the HTTP path shows. Details worth knowing:
+  - `docs` events are accepted only from the app's own channel; the HTTP callback refuses them. The `outcome` field is the app's
+    record, so it is stripped from anything the sandbox sends.
+  - Their content is never returned by the run transcript endpoints or by the `threads_get_log` tool; the rows keep their place in the
+    sequence with a `null` payload.
+  - The first 640 pieces of a run (about 19 MB, above the 8 MB body cap) do not count against the run's event and byte budget, since
+    the doc tree is state to save and not transcript. Pieces beyond that are stored as stubs and counted, which makes the upload fail
+    its digest check instead of growing the run without bound. The sandbox side refuses to encode a body whose compressed size is over
+    the 8 MB cap.
+  - The reporter drops its oldest non-terminal events if it is disconnected long enough to overflow its backlog. A dropped piece makes
+    the upload fail verification, so nothing is applied and the answer carries the "may not have saved" notice; it is never applied
+    partially.
 - **What is not included:** wiring. Nothing starts the run server inside a sandbox image, and no turn entry script uses the socket reporter
-  yet, so a provider still has to supply a `runChannel()` handle and run the server itself. With the flag on and a provider whose handle
+  or the docs encoder yet, so a provider still has to supply a `runChannel()` handle and run the server itself. With the flag on and a provider whose handle
   has no `runChannel()`, the flag has no effect. Callback environment and URLs given to the sandbox are unchanged.
 
 ## Running agents in local containers (self-hosted)

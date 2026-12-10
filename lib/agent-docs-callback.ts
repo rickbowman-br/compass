@@ -92,6 +92,68 @@ function parseDeletedPaths(value: unknown): string[] {
   return [...new Set(valid)].slice(0, MAX_FINAL_FILES)
 }
 
+/** The run facts a docs reconciliation depends on (a subset of what `authorizeAgentRunWorker` selects). */
+export type DocsReconcileRun = { id: string; workspaceId: string; userId: string; claimId: string | null; agentId?: string | null }
+
+/**
+ * Whether this run may have its doc tree reconciled at all. Shared by the HTTP callback and the run channel
+ * (lib/agent-run-docs-channel.ts) so both enforce the same rules, in the same order. Throws `AgentRunError`.
+ */
+export async function assertRunMayReconcileDocs(prisma: AppPrismaClient, run: DocsReconcileRun): Promise<void> {
+  // Claim-scoped handoff runs hold an MCP key narrower than "act as the user";
+  // a host-applied file edit would sidestep that. They are never given docs.
+  if (run.claimId) throw new AgentRunError("This run does not reconcile docs", 409, "DOCS_NOT_SUPPORTED")
+
+  // The key the agent used is the user's own authority; re-check it still holds.
+  const member = await prisma.workspace.findFirst({
+    where: { id: run.workspaceId, members: { some: { userId: run.userId } } },
+    select: { id: true },
+  })
+  if (!member) throw new AgentRunError("Workspace access was revoked", 403, "WORKSPACE_ACCESS_REVOKED")
+
+  // A named agent is bounded by its own grant, not just the invoker's membership: READ lets it run and read, but applying its
+  // file edits is a write. Refused here, before anything is applied. A lookup error propagates (fail closed).
+  if (!(await runAgentMayWrite(prisma, run))) {
+    throw new AgentRunError("This agent only has read access to the workspace, so its document changes were not saved", 403, "AGENT_READ_ONLY")
+  }
+}
+
+export type DocsReconcileResult = { applied: number; conflicts: { path: string; title: string; reason: string }[]; notice: string | null }
+
+/**
+ * Verifies the untrusted body a sandbox sent (signed baseline manifest, every path, the delete list) and reconciles it.
+ * The one place those trust checks live: the HTTP callback and the run channel both end here. Throws `AgentRunError`
+ * for a body that must be refused.
+ */
+export async function reconcileDocsBody(run: { id: string; workspaceId: string }, bodyValue: unknown): Promise<DocsReconcileResult> {
+  const body = (bodyValue ?? {}) as { manifest?: unknown; files?: unknown; incomplete?: unknown; deletedPaths?: unknown }
+  const baseline = verifyDocManifest(body.manifest, { runId: run.id, workspaceId: run.workspaceId })
+  if (!baseline) throw new AgentRunError("Doc manifest failed verification", 422, "INVALID_DOC_MANIFEST")
+  const files = parseFinalFiles(body.files)
+  if (!files) throw new AgentRunError("Invalid doc file list", 400, "INVALID_DOC_FILES")
+
+  const deletedPaths = parseDeletedPaths(body.deletedPaths)
+  // Anything but an explicit `false` is treated as incomplete: fail closed.
+  const incomplete = body.incomplete !== false
+  // Two entries for one path, or a hash-only entry that cannot be honoured, are malformed input.
+  if (new Set(files.map((f) => f.path)).size !== files.length) throw new AgentRunError("Duplicate doc paths", 400, "INVALID_DOC_FILES")
+
+  let outcome: Awaited<ReturnType<typeof reconcileAgentDocs>>
+  try {
+    outcome = await reconcileAgentDocs(run.workspaceId, run.id, baseline, { files, incomplete, deletedPaths }, "Compass Agent")
+  } catch (error) {
+    if (error instanceof Error && /no content was provided|neither content nor/.test(error.message)) {
+      throw new AgentRunError(error.message, 400, "INVALID_DOC_FILES")
+    }
+    throw error
+  }
+  return {
+    applied: outcome.applied,
+    conflicts: outcome.conflicts.map((c) => ({ path: c.path, title: c.title, reason: c.reason })),
+    notice: outcome.notices.length > 0 ? outcome.notices.join("\n") : null,
+  }
+}
+
 export async function handleAgentDocsReconcile(request: Request, runId: string, database?: AppPrismaClient) {
   try {
     if (!uuid.test(runId) || new URL(request.url).search) return respond({ error: "Invalid callback URL" }, 400)
@@ -100,22 +162,7 @@ export async function handleAgentDocsReconcile(request: Request, runId: string, 
     const prisma = database ?? getPrisma()
 
     const run = await authorizeAgentRunWorker({ prisma, runId, rawToken: bearer[1] })
-    // Claim-scoped handoff runs hold an MCP key narrower than "act as the user";
-    // a host-applied file edit would sidestep that. They are never given docs.
-    if (run.claimId) return respond({ error: "This run does not reconcile docs", code: "DOCS_NOT_SUPPORTED" }, 409)
-
-    // The key the agent used is the user's own authority; re-check it still holds.
-    const member = await prisma.workspace.findFirst({
-      where: { id: run.workspaceId, members: { some: { userId: run.userId } } },
-      select: { id: true },
-    })
-    if (!member) return respond({ error: "Workspace access was revoked", code: "WORKSPACE_ACCESS_REVOKED" }, 403)
-
-    // A named agent is bounded by its own grant, not just the invoker's membership: READ lets it run and read, but applying its
-    // file edits is a write. Refused here, before anything is applied. A lookup error propagates to the 500 handler (fail closed).
-    if (!(await runAgentMayWrite(prisma, run))) {
-      return respond({ error: "This agent only has read access to the workspace, so its document changes were not saved", code: "AGENT_READ_ONLY" }, 403)
-    }
+    await assertRunMayReconcileDocs(prisma, run)
 
     let parsed: unknown
     try {
@@ -124,32 +171,7 @@ export async function handleAgentDocsReconcile(request: Request, runId: string, 
       if (error instanceof AgentRunError) throw error
       return respond({ error: "Body must be JSON", code: "INVALID_CALLBACK_BODY" }, 400)
     }
-    const body = (parsed ?? {}) as { manifest?: unknown; files?: unknown; incomplete?: unknown; deletedPaths?: unknown }
-    const baseline = verifyDocManifest(body.manifest, { runId, workspaceId: run.workspaceId })
-    if (!baseline) return respond({ error: "Doc manifest failed verification", code: "INVALID_DOC_MANIFEST" }, 422)
-    const files = parseFinalFiles(body.files)
-    if (!files) return respond({ error: "Invalid doc file list", code: "INVALID_DOC_FILES" }, 400)
-
-    const deletedPaths = parseDeletedPaths(body.deletedPaths)
-    // Anything but an explicit `false` is treated as incomplete: fail closed.
-    const incomplete = body.incomplete !== false
-    // Two entries for one path, or a hash-only entry that cannot be honoured, are malformed input.
-    if (new Set(files.map((f) => f.path)).size !== files.length) return respond({ error: "Duplicate doc paths", code: "INVALID_DOC_FILES" }, 400)
-
-    let outcome: Awaited<ReturnType<typeof reconcileAgentDocs>>
-    try {
-      outcome = await reconcileAgentDocs(run.workspaceId, runId, baseline, { files, incomplete, deletedPaths }, "Compass Agent")
-    } catch (error) {
-      if (error instanceof Error && /no content was provided|neither content nor/.test(error.message)) {
-        return respond({ error: error.message, code: "INVALID_DOC_FILES" }, 400)
-      }
-      throw error
-    }
-    return respond({
-      applied: outcome.applied,
-      conflicts: outcome.conflicts.map((c) => ({ path: c.path, title: c.title, reason: c.reason })),
-      notice: outcome.notices.length > 0 ? outcome.notices.join("\n") : null,
-    })
+    return respond(await reconcileDocsBody({ id: runId, workspaceId: run.workspaceId }, parsed))
   } catch (error) {
     if (error instanceof AgentRunError) return respond({ error: error.message, code: error.code }, error.status)
     console.error("Agent docs reconciliation failed", { runId, error })

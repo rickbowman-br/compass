@@ -29,6 +29,7 @@
 import WebSocket from "ws"
 import type { RunChannelEndpoint } from "@/lib/sandbox-provider"
 import { agentRunOutcomeFromTerminalEvent } from "@/lib/agent-run-callback"
+import { DOCS_SAVE_FAILED_NOTICE, isDocsCommit, sanitizeDocsPayload } from "@/lib/agent-run-docs-protocol"
 import { AGENT_RUN_EVENT_TYPES, MAX_AGENT_RUN_CALLBACK_BYTES, MAX_AGENT_RUN_CALLBACK_EVENTS, isTerminalAgentRunStatus, type AgentRunEventType } from "@/lib/agent-runs"
 
 /** Close codes. 1006 is what the client sees when the socket just goes away. */
@@ -50,6 +51,12 @@ export interface RunChannelStore {
   append(runId: string, events: ChannelEvent[]): Promise<void>
   heartbeat(runId: string): Promise<void>
   finalize(runId: string, outcome: TerminalOutcome): Promise<void>
+  /**
+   * The docs phase (lib/agent-run-docs-channel.ts). Reconciles the run's uploaded doc tree if a complete, unsettled upload is
+   * stored, and returns the outcome (null when the run uploaded none). Idempotent. A store without it stores `docs` events and
+   * does nothing else.
+   */
+  settleDocs?(runId: string): Promise<{ notice: string | null } | null>
   /** Runs on the channel whose lease has lapsed and that are still running. */
   listAdoptable(limit: number): Promise<string[]>
 }
@@ -92,6 +99,20 @@ function definedOnly<T extends object>(value: T): Partial<T> {
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message.slice(0, 160) : String(error))
+
+/**
+ * What the user should be told about their docs before the answer is stored. The sandbox cannot know (it has no way to hear back
+ * over the channel), so the app appends it. When the outcome cannot be determined at all the answer still goes out, with the same
+ * "may not have saved" notice the HTTP path uses.
+ */
+async function docsNotice(store: RunChannelStore, runId: string, log: RunChannelLog): Promise<string | null> {
+  try {
+    return (await store.settleDocs?.(runId))?.notice ?? null
+  } catch (error) {
+    log("docs_notice_failed", { runId, message: messageOf(error) })
+    return DOCS_SAVE_FAILED_NOTICE
+  }
+}
 
 export class RunChannelTailer {
   private readonly o: Required<Omit<TailerOptions, "openSocket" | "log" | "sleep">> & { openSocket: OpenChannelSocket; log: RunChannelLog; sleep: (ms: number) => Promise<void> }
@@ -262,13 +283,28 @@ export class RunChannelTailer {
               settle({ kind: "closed", code: 1006, reason: "append failed" })
               return
             }
+            // The doc tree is reconciled as soon as its commit is stored, before the ack: the sandbox's terminal event follows the
+            // commit in sequence order, so by the time it is finalized below the outcome is known.
+            if (store.settleDocs && batch.some((e) => e.type === "docs" && isDocsCommit(e.payload))) {
+              try {
+                await store.settleDocs(runId)
+              } catch (error) {
+                // Not fatal: the same call is made again before the run is finalized, which is the attempt that decides the notice.
+                log("docs_settle_failed", { runId, message: messageOf(error) })
+              }
+            }
             const last = batch[batch.length - 1]!.seq
             if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "ack", seq: last }))
             const terminal = [...batch].reverse().find((e) => e.type === "result" || e.type === "error")
             if (terminal && !terminalSeen) {
               terminalSeen = true
               try {
-                await store.finalize(runId, agentRunOutcomeFromTerminalEvent(terminal))
+                let outcome = agentRunOutcomeFromTerminalEvent(terminal)
+                if (outcome.status === "SUCCEEDED" && store.settleDocs) {
+                  const notice = await docsNotice(store, runId, log)
+                  if (notice) outcome = { ...outcome, text: outcome.text ? `${outcome.text}\n\n${notice}` : notice }
+                }
+                await store.finalize(runId, outcome)
                 log("finalized", { runId, type: terminal.type })
               } catch (error) {
                 log("finalize_failed", { runId, message: messageOf(error) })
@@ -313,7 +349,7 @@ export class RunChannelTailer {
           this.connectedOnce = true
           this.lastHelloFirstSeq = typeof frame.firstSeq === "number" ? frame.firstSeq : 1
         } else if (frame.t === "ev" && typeof frame.seq === "number" && typeof frame.type === "string" && EVENT_TYPES.has(frame.type)) {
-          queue.push({ seq: frame.seq, type: frame.type as AgentRunEventType, payload: frame.payload ?? null })
+          queue.push({ seq: frame.seq, type: frame.type as AgentRunEventType, payload: (frame.type === "docs" ? sanitizeDocsPayload(frame.payload) : frame.payload) ?? null })
           scheduleFlush()
         } else if (frame.t === "hb") {
           const now = Date.now()

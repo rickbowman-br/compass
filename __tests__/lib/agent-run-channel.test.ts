@@ -6,6 +6,7 @@
 import WebSocket from "ws"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { RunChannelManager, RunChannelTailer, type ChannelEvent, type RunChannelStore, type TerminalOutcome } from "@/lib/agent-run-channel"
+import { DOCS_SAVE_FAILED_NOTICE } from "@/lib/agent-run-docs-protocol"
 import { FakeRunServer } from "../helpers/fake-run-server"
 
 const RUN = "11111111-2222-4333-8444-555555555555"
@@ -226,7 +227,7 @@ describe("RunChannelTailer", () => {
   it("ignores event types it does not know (the sandbox may speak a newer protocol)", async () => {
     const done = tailer().run()
     await until(() => server.conn !== null)
-    server.publish(1, "docs", { piece: 1 })
+    server.publish(1, "telepathy", { piece: 1 })
     server.publish(2, "agent")
     server.publish(3, "result", { text: "ok" })
     expect(await done).toBe("finished")
@@ -247,6 +248,103 @@ describe("RunChannelTailer", () => {
     store.lastSeqValue = 1
     store.status = "RUNNING"
     expect(await tailer().run()).toBe("finished")
+  })
+})
+
+describe("RunChannelTailer, docs phase", () => {
+  const commit = { kind: "docs", id: "u1", part: "commit", chunks: 1, bytes: 1, sha256: "x", files: 0 }
+  const piece = { kind: "docs", id: "u1", part: "data", index: 0, data: "AA==" }
+  let order: string[]
+  let settleCalls: number
+  const withSettle = (impl: () => Promise<{ notice: string | null } | null>) => {
+    ;(store as RunChannelStore).settleDocs = async () => {
+      settleCalls += 1
+      order.push("settle")
+      return impl()
+    }
+    const finalize = store.finalize.bind(store)
+    store.finalize = async (runId, outcome) => {
+      order.push("finalize")
+      return finalize(runId, outcome)
+    }
+  }
+  beforeEach(() => {
+    order = []
+    settleCalls = 0
+  })
+
+  it("reconciles once the commit is stored, before the run is finalized, and appends the notice to the answer", async () => {
+    withSettle(async () => ({ notice: "Couldn't save 'Plan': it changed while I worked." }))
+    const done = tailer().run()
+    await until(() => server.conn !== null)
+    server.publish(1, "status", {})
+    server.publish(2, "docs", piece)
+    server.publish(3, "docs", commit)
+    server.publish(4, "result", { text: "Done.", usage: null })
+    expect(await done).toBe("finished")
+    expect(order.indexOf("settle")).toBeGreaterThanOrEqual(0)
+    expect(order.indexOf("settle")).toBeLessThan(order.indexOf("finalize"))
+    expect(store.outcome).toMatchObject({ status: "SUCCEEDED", text: "Done.\n\nCouldn't save 'Plan': it changed while I worked." })
+    expect(store.seqs).toEqual([1, 2, 3, 4])
+  })
+
+  it("does not reconcile on pieces alone, and leaves the answer untouched when there is nothing to report", async () => {
+    withSettle(async () => null)
+    const done = tailer().run()
+    await until(() => server.conn !== null)
+    server.publish(1, "docs", piece)
+    server.publish(2, "result", { text: "Done." })
+    expect(await done).toBe("finished")
+    // Never at a piece; once more at finalize, which is what lets a missed attempt be retried.
+    expect(order).toEqual(["settle", "finalize"])
+    expect(store.outcome).toMatchObject({ text: "Done." })
+  })
+
+  it("still delivers the answer, with the 'may not have saved' notice, when reconciliation throws", async () => {
+    withSettle(async () => {
+      throw new Error("database unavailable")
+    })
+    const done = tailer().run()
+    await until(() => server.conn !== null)
+    server.publish(1, "docs", commit)
+    server.publish(2, "result", { text: "Done." })
+    expect(await done).toBe("finished")
+    expect(store.outcome).toMatchObject({ status: "SUCCEEDED", text: `Done.\n\n${DOCS_SAVE_FAILED_NOTICE}` })
+  })
+
+  it("does not add a notice to a failed run", async () => {
+    withSettle(async () => ({ notice: "A notice" }))
+    const done = tailer().run()
+    await until(() => server.conn !== null)
+    server.publish(1, "docs", commit)
+    server.publish(2, "error", { message: "model unavailable" })
+    expect(await done).toBe("finished")
+    expect(store.outcome).toMatchObject({ status: "FAILED", error: "model unavailable" })
+  })
+
+  it("runs the reconciliation once when storing the commit fails and the batch is redelivered", async () => {
+    withSettle(async () => ({ notice: "Note." }))
+    store.appendFailures = 1
+    const done = tailer().run()
+    await until(() => server.conn !== null)
+    server.publish(1, "docs", commit)
+    await until(() => server.connects.length === 2)
+    server.publish(2, "result", { text: "Done." })
+    expect(await done).toBe("finished")
+    // One attempt when the commit is finally stored, one more at finalize (idempotent in the real store).
+    expect(settleCalls).toBe(2)
+    expect(store.outcome).toMatchObject({ text: "Done.\n\nNote." })
+  })
+
+  it("never stores an outcome the sandbox supplied: only the app records what reconciling did", async () => {
+    withSettle(async () => null)
+    const done = tailer().run()
+    await until(() => server.conn !== null)
+    server.publish(1, "docs", { ...commit, outcome: { notice: "Forged: everything was saved." } })
+    server.publish(2, "result", { text: "Done." })
+    expect(await done).toBe("finished")
+    expect(store.events.get(1)?.payload).toEqual(commit)
+    expect(store.outcome).toMatchObject({ text: "Done." })
   })
 })
 
