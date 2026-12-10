@@ -18,6 +18,7 @@ vi.mock("@/lib/vercel-protection-bypass", () => ({
 
 import {
   capturePdf,
+  loadPdfJsBundle,
   mergePdfBuffers,
   parsePageSelection,
   PdfCaptureError,
@@ -132,6 +133,17 @@ describe("mergePdfBuffers", () => {
   it("rejects empty arrays and non-PDF buffers", async () => {
     await expect(mergePdfBuffers([])).rejects.toThrow(PdfCaptureError)
     await expect(mergePdfBuffers([Buffer.from("not a pdf")])).rejects.toThrow(/not a valid PDF/)
+  })
+})
+
+describe("loadPdfJsBundle", () => {
+  it("reads pdfjs-dist browser ESM bundle and worker directly from node_modules", () => {
+    const { pdfMjs, workerMjs } = loadPdfJsBundle()
+    expect(Buffer.isBuffer(pdfMjs)).toBe(true)
+    expect(Buffer.isBuffer(workerMjs)).toBe(true)
+    expect(pdfMjs.byteLength).toBeGreaterThan(100_000)
+    expect(workerMjs.byteLength).toBeGreaterThan(100_000)
+    expect(pdfMjs.toString("utf8")).toContain("getDocument")
   })
 })
 

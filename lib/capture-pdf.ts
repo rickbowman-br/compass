@@ -19,7 +19,6 @@
  */
 
 import { readFileSync } from "node:fs"
-import { createRequire } from "node:module"
 import path from "node:path"
 import { PDFDocument } from "pdf-lib"
 import { bootSandboxFromSnapshot, CHROMIUM_LAUNCH_ARGS } from "@/lib/agent-sandbox"
@@ -276,20 +275,20 @@ let cachedPdfJsBundle: { pdfMjs: Buffer; workerMjs: Buffer } | null = null
 /**
  * Load pdfjs-dist's browser ESM bundle and worker from node_modules so they can
  * be pushed into the sandbox at runtime (zero golden-snapshot rebuild).
+ *
+ * Resolved directly from `process.cwd()` (matching `lib/agent-run-sandbox.ts`
+ * and `next.config.ts` `outputFileTracingIncludes`) rather than
+ * `createRequire(import.meta.url).resolve(...)`: Next.js 16 Turbopack rewrites
+ * `resolve()` to a numeric module ID, which `readFileSync()` interprets as a
+ * Unix file descriptor and rejects with `EBADF: bad file descriptor, fstat`.
  */
 export function loadPdfJsBundle(): { pdfMjs: Buffer; workerMjs: Buffer } {
   if (cachedPdfJsBundle) return cachedPdfJsBundle
-  const resolveAsset = (subpath: string): string => {
-    try {
-      const req = createRequire(import.meta.url)
-      return req.resolve(`pdfjs-dist/build/${subpath}`)
-    } catch {
-      return path.join(process.cwd(), "node_modules", "pdfjs-dist", "build", subpath)
-    }
-  }
+  const assetPath = (subpath: string): string =>
+    path.join(/*turbopackIgnore: true*/ process.cwd(), "node_modules", "pdfjs-dist", "build", subpath)
   try {
-    const pdfMjs = readFileSync(resolveAsset("pdf.min.mjs"))
-    const workerMjs = readFileSync(resolveAsset("pdf.worker.min.mjs"))
+    const pdfMjs = readFileSync(assetPath("pdf.min.mjs"))
+    const workerMjs = readFileSync(assetPath("pdf.worker.min.mjs"))
     cachedPdfJsBundle = { pdfMjs, workerMjs }
     return cachedPdfJsBundle
   } catch (error) {
