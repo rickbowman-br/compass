@@ -90,6 +90,12 @@ export const MAX_AGENT_RUN_PAYLOAD_BYTES = 4 * 1024 * 1024
 /** Per-callback caps. The worker flushes on whichever bound it hits first. */
 export const MAX_AGENT_RUN_CALLBACK_EVENTS = 32
 export const MAX_AGENT_RUN_CALLBACK_BYTES = 256 * 1024
+/**
+ * Run-channel `session` pieces stored without counting against the run's event budget: a 4 MB transcript is about 134 pieces of 30 KB,
+ * which would otherwise use the whole payload budget on its own. A piece beyond this is stored as a stub and counted, so a sandbox
+ * cannot use the exemption to grow a run without bound.
+ */
+export const MAX_RETAINED_SESSION_EVENTS = 200
 
 export const AGENT_RUN_STATUSES = ["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "INTERRUPTED", "CANCELED"] as const
 export type AgentRunStatus = (typeof AGENT_RUN_STATUSES)[number]
@@ -101,7 +107,11 @@ export function isTerminalAgentRunStatus(status: string) {
   return TERMINAL_AGENT_RUN_STATUSES.has(status as AgentRunStatus)
 }
 
-export const AGENT_RUN_EVENT_TYPES = ["status", "agent", "result", "error", "heartbeat"] as const
+/**
+ * `session` carries the finished agent transcript over the run channel (lib/agent-run-session-protocol.ts). Only the app's own channel
+ * may store it (see `appendAgentRunEvents`); the HTTP callback has a dedicated session route instead.
+ */
+export const AGENT_RUN_EVENT_TYPES = ["status", "agent", "result", "error", "heartbeat", "session"] as const
 export type AgentRunEventType = (typeof AGENT_RUN_EVENT_TYPES)[number]
 
 /** `CHAT` is an ordinary conversation turn; anything else is an ADR-0012 handoff. */
@@ -569,6 +579,9 @@ export async function appendAgentRunEvents({
   now?: Date
 } & AgentRunWriterAuth) {
   const { serialized } = validateAgentRunBatch(events)
+  if (!trusted && serialized.some((event) => event.type === "session")) {
+    throw new AgentRunError("Unknown agent run event type", 400, "INVALID_EVENT_TYPE")
+  }
 
   const txOutcome = await prisma.$transaction(async (tx) => {
     const run = await tx.agentRun.findUnique({ where: { id: runId }, select: AGENT_RUN_AUTH_SELECT })
@@ -609,13 +622,30 @@ export async function appendAgentRunEvents({
       }
     }
 
-    const freshBytes = fresh.reduce((total, event) => total + Buffer.byteLength(event.payloadJson, "utf8"), 0)
-    if (run.eventCount + fresh.length > MAX_AGENT_RUN_EVENTS || run.payloadBytes + freshBytes > MAX_AGENT_RUN_PAYLOAD_BYTES) {
+    // The transcript is state the next turn needs, not transcript of this one: a large session would exhaust the run's event and byte
+    // budget on its own. The first MAX_RETAINED_SESSION_EVENTS pieces of a run are therefore stored but not counted against it; any
+    // beyond that are stored as a stub (their content is dropped, so the upload fails its digest check) and counted.
+    let sessionRoom = 0
+    if (fresh.some((event) => event.type === "session")) {
+      const have = await tx.agentRunEvent.count({ where: { runId, type: "session" } })
+      sessionRoom = Math.max(0, MAX_RETAINED_SESSION_EVENTS - have)
+    }
+    const stored = fresh.map((event) => {
+      if (event.type !== "session") return { ...event, counted: true }
+      if (sessionRoom > 0) {
+        sessionRoom -= 1
+        return { ...event, counted: false }
+      }
+      return { ...event, payloadJson: JSON.stringify({ kind: "session", dropped: true }), counted: true }
+    })
+    const counted = stored.filter((event) => event.counted)
+    const freshBytes = counted.reduce((total, event) => total + Buffer.byteLength(event.payloadJson, "utf8"), 0)
+    if (run.eventCount + counted.length > MAX_AGENT_RUN_EVENTS || run.payloadBytes + freshBytes > MAX_AGENT_RUN_PAYLOAD_BYTES) {
       throw new AgentRunError("Agent run event budget exhausted", 409, "RUN_EVENT_LIMIT")
     }
 
     await tx.agentRunEvent.createMany({
-      data: fresh.map((event) => ({ runId, seq: event.seq, type: event.type, payloadJson: event.payloadJson, createdAt: now })),
+      data: stored.map((event) => ({ runId, seq: event.seq, type: event.type, payloadJson: event.payloadJson, createdAt: now })),
       skipDuplicates: true,
     })
 
@@ -630,7 +660,7 @@ export async function appendAgentRunEvents({
     }
     const baseAdvanceData = {
       lastSeq: nextLastSeq,
-      eventCount: run.eventCount + fresh.length,
+      eventCount: run.eventCount + counted.length,
       payloadBytes: run.payloadBytes + freshBytes,
       lastHeartbeatAt: now,
       updatedAt: now,
@@ -1232,12 +1262,14 @@ export async function listAgentRunEvents({
   afterSeq?: number
   take?: number
 }) {
-  return prisma.agentRunEvent.findMany({
+  const rows = await prisma.agentRunEvent.findMany({
     where: { runId, seq: { gt: afterSeq } },
     orderBy: { seq: "asc" },
     take: Math.min(Math.max(take, 1), MAX_AGENT_RUN_CALLBACK_EVENTS * 20),
     select: { seq: true, type: true, payloadJson: true, createdAt: true },
   })
+  // A transcript is for the next turn, not the viewer: the row stays (seq continuity) but its payload never leaves the server.
+  return rows.map((row) => (row.type === "session" ? { ...row, payloadJson: "null" } : row))
 }
 
 /** The in-flight run for a conversation, so a reopened tab can reattach. */

@@ -240,6 +240,16 @@ describe("run server", () => {
     expect(frames.filter((f) => f.t === "ev").map((f) => f.seq)).toEqual([2, 3])
   })
 
+  it("stores a `session` event like any other, and still refuses an unknown type", async () => {
+    const p = await publisher()
+    await until(() => server.runs.get(RUN)?.publishers.size === 1)
+    p.send(1, "session", { kind: "session", part: "data" })
+    p.send(2, "upload", {})
+    await until(() => (server.runs.get(RUN)?.events.length ?? 0) >= 1)
+    await new Promise((r) => setTimeout(r, 80))
+    expect(server.runs.get(RUN)!.events.map((e) => e.seq)).toEqual([1])
+  })
+
   it("asks the host to protect the publisher socket, and only serves /run", async () => {
     const seen: string[] = []
     const protectedServer = make({ socketPath: path.join(dir, "p.sock"), logDir: path.join(dir, "p"), protectSocket: (p: string) => seen.push(p) })

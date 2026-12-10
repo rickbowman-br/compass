@@ -29,6 +29,7 @@
 import WebSocket from "ws"
 import type { RunChannelEndpoint } from "@/lib/sandbox-provider"
 import { agentRunOutcomeFromTerminalEvent } from "@/lib/agent-run-callback"
+import { isSessionCommit, sanitizeSessionPayload } from "@/lib/agent-run-session-protocol"
 import { AGENT_RUN_EVENT_TYPES, MAX_AGENT_RUN_CALLBACK_BYTES, MAX_AGENT_RUN_CALLBACK_EVENTS, isTerminalAgentRunStatus, type AgentRunEventType } from "@/lib/agent-runs"
 
 /** Close codes. 1006 is what the client sees when the socket just goes away. */
@@ -50,6 +51,12 @@ export interface RunChannelStore {
   append(runId: string, events: ChannelEvent[]): Promise<void>
   heartbeat(runId: string): Promise<void>
   finalize(runId: string, outcome: TerminalOutcome): Promise<void>
+  /**
+   * The session phase (lib/agent-run-session-channel.ts). Stores the run's uploaded transcript if a complete, unsettled upload is
+   * stored. Idempotent. Losing a transcript costs the next turn its memory, not this turn its answer, so a failure here is logged and
+   * never stops the run from finalizing. A store without it stores `session` events and does nothing else.
+   */
+  settleSession?(runId: string): Promise<unknown>
   /** Runs on the channel whose lease has lapsed and that are still running. */
   listAdoptable(limit: number): Promise<string[]>
 }
@@ -262,12 +269,28 @@ export class RunChannelTailer {
               settle({ kind: "closed", code: 1006, reason: "append failed" })
               return
             }
+            // The transcript is stored as soon as its commit is, so it lands before the run is finalized (a terminal run accepts nothing
+            // more). Not fatal if it fails; the attempt before finalize below is the one that counts.
+            if (store.settleSession && batch.some((e) => e.type === "session" && isSessionCommit(e.payload))) {
+              try {
+                await store.settleSession(runId)
+              } catch (error) {
+                log("session_settle_failed", { runId, message: messageOf(error) })
+              }
+            }
             const last = batch[batch.length - 1]!.seq
             if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "ack", seq: last }))
             const terminal = [...batch].reverse().find((e) => e.type === "result" || e.type === "error")
             if (terminal && !terminalSeen) {
               terminalSeen = true
               try {
+                if (store.settleSession) {
+                  try {
+                    await store.settleSession(runId)
+                  } catch (error) {
+                    log("session_settle_failed", { runId, message: messageOf(error) })
+                  }
+                }
                 await store.finalize(runId, agentRunOutcomeFromTerminalEvent(terminal))
                 log("finalized", { runId, type: terminal.type })
               } catch (error) {
@@ -313,7 +336,7 @@ export class RunChannelTailer {
           this.connectedOnce = true
           this.lastHelloFirstSeq = typeof frame.firstSeq === "number" ? frame.firstSeq : 1
         } else if (frame.t === "ev" && typeof frame.seq === "number" && typeof frame.type === "string" && EVENT_TYPES.has(frame.type)) {
-          queue.push({ seq: frame.seq, type: frame.type as AgentRunEventType, payload: frame.payload ?? null })
+          queue.push({ seq: frame.seq, type: frame.type as AgentRunEventType, payload: (frame.type === "session" ? sanitizeSessionPayload(frame.payload) : frame.payload) ?? null })
           scheduleFlush()
         } else if (frame.t === "hb") {
           const now = Date.now()

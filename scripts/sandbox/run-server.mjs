@@ -30,7 +30,7 @@ export const PROTOCOL_VERSION = 1
 /** Close codes. 1006 is not sent by anyone: it is what a client sees when the socket just goes away. */
 export const CLOSE = Object.freeze({ SUPERSEDED: 4000, STALE_EPOCH: 4001, BAD_AUTH: 4002, GAP: 4003, FINISHED: 4100, INTERNAL: 1011 })
 const TERMINAL_TYPES = new Set(["result", "error"])
-const EVENT_TYPES = new Set(["status", "agent", "result", "error", "heartbeat"])
+const EVENT_TYPES = new Set(["status", "agent", "result", "error", "heartbeat", "session"])
 const RUN_ID = /^[A-Za-z0-9-]{8,64}$/
 
 /** process.umask(mask) throws inside a worker thread; there the socket is only as private as protectSocket makes it. Returns the old mask, or null. */

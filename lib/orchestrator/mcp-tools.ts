@@ -645,7 +645,8 @@ export async function handleThreadsGetLog(
     const events = await prisma.agentRunEvent.findMany({
       where: {
         runId: { in: runIds },
-        ...(args.type ? { type: args.type } : {}),
+        // `session` events carry the run channel's transcript upload: state for the next turn, never part of a thread's log.
+        type: args.type && args.type !== "session" ? args.type : { not: "session" },
       },
       orderBy: [{ createdAt: "desc" }, { seq: "desc" }],
       take: rawLimit,

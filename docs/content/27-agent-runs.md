@@ -337,8 +337,32 @@ experimental, off-by-default reader for that case.
   if the server dies before storing it (no ack-level durability). Sequence numbers are assigned by the reporter and the server assumes a
   single agent process per run; a restart of the agent process that resets its counter, or two processes publishing the same run, is not
   handled (no multi-process seq restart).
+- **Keeping the conversation's memory over the channel:** a detached run ends by uploading its finished transcript so the next turn can resume it;
+  the HTTP route for that is out of reach of a sandbox that cannot call Compass's origin. Over the channel the same gzipped transcript
+  travels as `session` events: `scripts/agent/session-channel.ts` (sandbox side) cuts it into pieces that fit the per-event cap and
+  sends a `commit` naming the piece count, the compressed size, a SHA-256, the session id and the harness that wrote it. The app
+  (`lib/agent-run-session-channel.ts`) stores a transcript only from a commit whose pieces are all present and whose digest matches, so a
+  truncated upload can never replace a good session with a broken one. It then hands the bytes to `commitRunSession`, the same code the
+  HTTP route runs (chat runs only, a valid session id, sessions available, anchored to the run's own message, a compare-and-set on the
+  stored revision), records the outcome on the commit event and drops the pieces' content. Details worth knowing:
+  - Which run, conversation and workspace the transcript belongs to comes from the tailer and the run row, never from the payload. The
+    run must still be running, which is what the HTTP route's worker token enforced.
+  - `session` events are accepted only from the app's own channel; the HTTP callback refuses them. The `outcome` field is the app's record
+    (a prefilled one would make it skip storing the transcript), so it is stripped from anything the sandbox sends. A harness name the
+    app does not know is read as `claude`, the HTTP route's default.
+  - The app attempts the store when the commit arrives and again just before it finalizes the run, whether the run succeeded or failed,
+    so a conversation keeps its memory after a failed turn too. A failure that cannot be determined is logged and never stops the run from
+    finalizing: losing a transcript costs the next turn its memory, not this turn its answer.
+  - The content is never returned by the run transcript endpoints or by the `threads_get_log` tool; the rows keep their place in the
+    sequence with a `null` payload.
+  - The first 200 pieces of a run (a 4 MB transcript is about 134) do not count against the run's event and byte budget. Pieces beyond that
+    are stored as stubs and counted, which makes the upload fail its digest check instead of growing the run without bound. The sandbox
+    side refuses to encode a transcript over 4,000,000 bytes (the limit the HTTP route enforces), and the app refuses a commit that
+    names more than 256 pieces or a size over that limit.
+  - If the reporter overflows its backlog while disconnected, a dropped piece makes the upload fail verification: the stored session is
+    left exactly as it was, and the next turn replays the conversation as text instead of resuming.
 - **What is not included:** wiring. Nothing starts the run server inside a sandbox image, and no turn entry script uses the socket reporter
-  yet, so a provider still has to supply a `runChannel()` handle and run the server itself. With the flag on and a provider whose handle
+  or the session encoder yet, so a provider still has to supply a `runChannel()` handle and run the server itself. With the flag on and a provider whose handle
   has no `runChannel()`, the flag has no effect. Callback environment and URLs given to the sandbox are unchanged.
 
 ## Running agents in local containers (self-hosted)

@@ -70,6 +70,7 @@ let server: FakeRunServer
 let store: MemoryStore
 const logs: { event: string; fields: Record<string, unknown> }[] = []
 
+const logsOf = (event: string) => logs.filter((l) => l.event === event)
 const fast = { renewMs: 40, flushMs: 5, cancelPollMs: 30, silenceMs: 2_000, backoffMs: [10, 20, 40], leaseMs: 400 }
 const until = async (cond: () => boolean, ms = 4000) => {
   const t = Date.now()
@@ -247,6 +248,91 @@ describe("RunChannelTailer", () => {
     store.lastSeqValue = 1
     store.status = "RUNNING"
     expect(await tailer().run()).toBe("finished")
+  })
+})
+
+describe("RunChannelTailer, session phase", () => {
+  const commit = { kind: "session", id: "u1", part: "commit", sessionId: "44444444-4444-4444-8444-444444444444", chunks: 1, bytes: 1, sha256: "x" }
+  const piece = { kind: "session", id: "u1", part: "data", index: 0, data: "AA==" }
+  let order: string[]
+  let settleCalls: number
+  const withSettle = (impl: () => Promise<unknown>) => {
+    ;(store as RunChannelStore).settleSession = async () => {
+      settleCalls += 1
+      order.push("settle")
+      return impl()
+    }
+    const finalize = store.finalize.bind(store)
+    store.finalize = async (runId, outcome) => {
+      order.push("finalize")
+      return finalize(runId, outcome)
+    }
+  }
+  beforeEach(() => {
+    order = []
+    settleCalls = 0
+  })
+
+  it("stores the transcript once its commit is stored, before the run is finalized", async () => {
+    withSettle(async () => ({ committed: true, revision: 2 }))
+    const done = tailer().run()
+    await until(() => server.conn !== null)
+    server.publish(1, "status", {})
+    server.publish(2, "session", piece)
+    server.publish(3, "session", commit)
+    server.publish(4, "result", { text: "Done.", usage: null })
+    expect(await done).toBe("finished")
+    expect(order.indexOf("settle")).toBeGreaterThanOrEqual(0)
+    expect(order.indexOf("settle")).toBeLessThan(order.indexOf("finalize"))
+    // Once when the commit is stored, once more before finalize (idempotent in the real store).
+    expect(settleCalls).toBe(2)
+    expect(store.outcome).toMatchObject({ status: "SUCCEEDED", text: "Done." })
+    expect(store.seqs).toEqual([1, 2, 3, 4])
+  })
+
+  it("does not settle on pieces alone, but still makes the attempt before finalizing", async () => {
+    withSettle(async () => null)
+    const done = tailer().run()
+    await until(() => server.conn !== null)
+    server.publish(1, "session", piece)
+    server.publish(2, "result", { text: "Done." })
+    expect(await done).toBe("finished")
+    expect(order).toEqual(["settle", "finalize"])
+    expect(settleCalls).toBe(1)
+  })
+
+  it("still finalizes the run, with its answer untouched, when storing the transcript throws", async () => {
+    withSettle(async () => {
+      throw new Error("blob store unavailable")
+    })
+    const done = tailer().run()
+    await until(() => server.conn !== null)
+    server.publish(1, "session", commit)
+    server.publish(2, "result", { text: "Done." })
+    expect(await done).toBe("finished")
+    expect(store.outcome).toMatchObject({ status: "SUCCEEDED", text: "Done." })
+    expect(logsOf("session_settle_failed").length).toBeGreaterThan(0)
+  })
+
+  it("settles before a failed run is finalized too, so the conversation keeps its memory", async () => {
+    withSettle(async () => ({ committed: true, revision: 2 }))
+    const done = tailer().run()
+    await until(() => server.conn !== null)
+    server.publish(1, "session", commit)
+    server.publish(2, "error", { message: "model unavailable" })
+    expect(await done).toBe("finished")
+    expect(order.indexOf("settle")).toBeLessThan(order.indexOf("finalize"))
+    expect(store.outcome).toMatchObject({ status: "FAILED" })
+  })
+
+  it("never stores an outcome the sandbox supplied: only the app records what settling did", async () => {
+    withSettle(async () => null)
+    const done = tailer().run()
+    await until(() => server.conn !== null)
+    server.publish(1, "session", { ...commit, outcome: { committed: true, revision: 99 } })
+    server.publish(2, "result", { text: "Done." })
+    expect(await done).toBe("finished")
+    expect(store.events.get(1)?.payload).toEqual(commit)
   })
 })
 

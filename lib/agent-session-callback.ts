@@ -19,6 +19,7 @@ import {
   commitAgentSession,
   findRunUserMessageId,
   isSessionUuid,
+  type SessionHarness,
 } from "@/lib/agent-session"
 import type { ArtifactStorage } from "@/lib/artifact-storage"
 
@@ -55,6 +56,49 @@ async function readSessionBody(request: Request) {
   }
 }
 
+export type AgentSessionResult = { status: number; body: Record<string, unknown> }
+
+/**
+ * Everything that happens to a transcript once the caller is known to be this run's worker (the HTTP route's bearer token, or the
+ * run channel's own socket for the run: lib/agent-run-session-channel.ts). The conversation, workspace and Blob key all come from
+ * the run row, never from the caller. Shared so the two entry points cannot drift apart.
+ */
+export async function commitRunSession(input: {
+  prisma: AppPrismaClient
+  run: { kind: string; conversationId: string; workspaceId: string }
+  runId: string
+  sessionId: string | null
+  /** Reads the transcript. Called only after the cheap checks pass, so the HTTP route does not stream a body it will refuse. */
+  readBytes: () => Promise<Uint8Array>
+  harness: SessionHarness
+  storage?: () => ArtifactStorage
+}): Promise<AgentSessionResult> {
+  const { prisma, run, runId, sessionId } = input
+  // Handoff runs own a claim and a different prompt contract; they never resume.
+  if (run.kind !== "CHAT") return { status: 409, body: { error: "This run does not keep a session", code: "SESSION_NOT_SUPPORTED" } }
+  if (!isSessionUuid(sessionId)) return { status: 400, body: { error: "A session id is required", code: "INVALID_SESSION_ID" } }
+  if (!(await agentSessionsAvailable(prisma))) return { status: 503, body: { error: "Sessions are unavailable", code: "SESSIONS_UNAVAILABLE" } }
+
+  const bytes = await input.readBytes()
+
+  const created = await prisma.agentRun.findUnique({ where: { id: runId }, select: { createdAt: true } })
+  const throughMessageId = created ? await findRunUserMessageId(prisma, run.conversationId, created.createdAt) : null
+  if (!throughMessageId) return { status: 409, body: { error: "No message to anchor the session", code: "INVALID_SESSION" } }
+
+  const result = await commitAgentSession({
+    prisma,
+    conversationId: run.conversationId,
+    workspaceId: run.workspaceId,
+    sessionId,
+    throughMessageId,
+    bytes,
+    storage: input.storage,
+    harness: input.harness,
+  })
+  if (!result.committed) return { status: result.reason === "INVALID" ? 422 : 200, body: { committed: false, code: result.reason } }
+  return { status: 200, body: { committed: true, revision: result.revision } }
+}
+
 export async function handleAgentSessionUpload(
   request: Request,
   runId: string,
@@ -68,38 +112,21 @@ export async function handleAgentSessionUpload(
     const prisma = database ?? getPrisma()
 
     const run = await authorizeAgentRunWorker({ prisma, runId, rawToken: bearer[1] })
-    // Handoff runs own a claim and a different prompt contract; they never resume.
-    if (run.kind !== "CHAT") return respond({ error: "This run does not keep a session", code: "SESSION_NOT_SUPPORTED" }, 409)
-
-    const sessionId = request.headers.get("x-agent-session-id")
-    if (!isSessionUuid(sessionId)) return respond({ error: "A session id is required", code: "INVALID_SESSION_ID" }, 400)
-    if (!(await agentSessionsAvailable(prisma))) return respond({ error: "Sessions are unavailable", code: "SESSIONS_UNAVAILABLE" }, 503)
-
-    const bytes = await readSessionBody(request)
-
-    const created = await prisma.agentRun.findUnique({ where: { id: runId }, select: { createdAt: true } })
-    const throughMessageId = created ? await findRunUserMessageId(prisma, run.conversationId, created.createdAt) : null
-    if (!throughMessageId) return respond({ error: "No message to anchor the session", code: "INVALID_SESSION" }, 409)
-
     const rawHarness = request.headers.get("x-agent-session-harness")
     const sessionHarness =
       rawHarness === "opencode" || rawHarness === "antigravity" || rawHarness === "opencode-acp"
         ? rawHarness
         : "claude"
-    const result = await commitAgentSession({
+    const result = await commitRunSession({
       prisma,
-      conversationId: run.conversationId,
-      workspaceId: run.workspaceId,
-      sessionId,
-      throughMessageId,
-      bytes,
-      storage,
+      run,
+      runId,
+      sessionId: request.headers.get("x-agent-session-id"),
+      readBytes: () => readSessionBody(request),
       harness: sessionHarness,
+      storage,
     })
-    if (!result.committed) {
-      return respond({ committed: false, code: result.reason }, result.reason === "INVALID" ? 422 : 200)
-    }
-    return respond({ committed: true, revision: result.revision })
+    return respond(result.body, result.status)
   } catch (error) {
     if (error instanceof AgentRunError) return respond({ error: error.message, code: error.code }, error.status)
     console.error("Agent session upload failed", { runId })

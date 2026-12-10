@@ -75,7 +75,8 @@ export function resetAgentSessionsAvailabilityCache() {
  * the blob key, which needs no schema change: Claude keys are exactly what they always
  * were, opencode keys carry an `.opencode` infix.
  */
-export type SessionHarness = "claude" | "opencode" | "antigravity" | "opencode-acp"
+export const SESSION_HARNESSES = ["claude", "opencode", "antigravity", "opencode-acp"] as const
+export type SessionHarness = (typeof SESSION_HARNESSES)[number]
 
 export function agentSessionBlobKey(workspaceId: string, conversationId: string, harness: SessionHarness = "claude"): string {
   if (!isSessionUuid(workspaceId) || !isSessionUuid(conversationId)) throw new Error("Invalid agent session scope")
