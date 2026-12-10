@@ -21,7 +21,7 @@ import {
   PGDG_KEY_FINGERPRINT,
   developerAptInstallScript,
 } from "@/lib/agent-sandbox-developer-apt"
-import { buildDeveloperSnapshot, computeDeveloperFingerprint } from "@/lib/agent-sandbox-developer"
+import { buildDeveloperSnapshot, computeDeveloperFingerprint, developerSmokeScript } from "@/lib/agent-sandbox-developer"
 
 beforeEach(() => {
   m.steps.length = 0
@@ -48,6 +48,11 @@ describe("Debian (apt) developer layer", () => {
     expect(script).toContain("apt.postgresql.org/pub/repos/apt")
     expect(script).toContain("${VERSION_CODENAME}-pgdg")
     expect(script).toContain(`apt-get install -y -qq --no-install-recommends ${DEVELOPER_APT_PACKAGES.join(" ")}`)
+  })
+
+  it("puts the server tools on PATH (PGDG keeps initdb/pg_ctl in a versioned directory) and the smoke check requires it", () => {
+    expect(script).toContain("/usr/local/bin")
+    expect(developerSmokeScript()).toContain("command -v initdb pg_ctl postgres psql")
   })
 
   it("verifies the repository signing key by fingerprint and pins the repository to it", () => {

@@ -42,7 +42,11 @@ export function developerAptInstallScript(): string {
     'echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null',
     "sudo -E apt-get update -qq",
     `sudo -E apt-get install -y -qq --no-install-recommends ${DEVELOPER_APT_PACKAGES.join(" ")}`,
+    // PGDG keeps the server tools (initdb, pg_ctl, postgres, ...) in a versioned directory that is not on PATH; only the client
+    // wrappers (psql, pg_dump, ...) land in /usr/bin. Link the rest into /usr/local/bin so plain `initdb`/`pg_ctl` work, as on the dnf image.
+    `for f in /usr/lib/postgresql/${DEVELOPER_APT_POSTGRES_MAJOR}/bin/*; do n=$(basename "$f"); command -v "$n" >/dev/null 2>&1 || sudo ln -s "$f" "/usr/local/bin/$n"; done`,
     "sudo apt-get clean && sudo rm -rf /var/lib/apt/lists/*",
     `/usr/lib/postgresql/${DEVELOPER_APT_POSTGRES_MAJOR}/bin/postgres --version`,
+    "initdb --version && pg_ctl --version",
   ].join("\n")
 }

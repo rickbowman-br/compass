@@ -80,6 +80,8 @@ export function bakePostgresScript(): string {
 export function developerSmokeScript(): string {
   return [
     "set -euo pipefail",
+    // Agents run plain `initdb` / `pg_ctl`, so they must resolve on PATH (a versioned PGDG directory alone is not enough).
+    "command -v initdb pg_ctl postgres psql >/dev/null",
     'PGBIN="$(dirname "$(command -v initdb || ls /usr/bin/initdb /usr/pgsql-16/bin/initdb /usr/lib/postgresql/16/bin/initdb 2>/dev/null | head -1 || true)")"',
     'RUN="$(mktemp -d)/pgdata"',
     `cp -r ${BAKED_PG_DIR} "$RUN"`,
@@ -95,7 +97,7 @@ export function developerSmokeScript(): string {
 }
 
 /** Bumped when the build steps change in a way the lists above cannot express. */
-const DEVELOPER_RECIPE_VERSION = 1
+const DEVELOPER_RECIPE_VERSION = 2
 
 /** The docker provider's golden image is Debian (apt); the Vercel one is Amazon Linux (dnf). */
 function usesApt(): boolean {
