@@ -337,6 +337,21 @@ experimental, off-by-default reader for that case.
   if the server dies before storing it (no ack-level durability). Sequence numbers are assigned by the reporter and the server assumes a
   single agent process per run; a restart of the agent process that resets its counter, or two processes publishing the same run, is not
   handled (no multi-process seq restart).
+- **Showing an image over the channel:** `show_image` needs an answer (the markdown that displays the screenshot), so it is a request and
+  response on the channel rather than a one-way event. The agent process calls `SocketRunReporter.upload("image", name, bytes)`; the
+  run server relays it to the app as `mupreq` / `mupbody` / `mupabort` frames and returns the app's `mupres` to that one connection.
+  The app side (`lib/agent-run-upload-channel.ts`) stores the image through `storeAgentRunImage`, the same code the HTTP image route
+  runs (chat runs only, write access for a named agent, magic-byte type check, the run's own workspace). The sandbox is untrusted, so:
+  - Which run an upload is for comes from the connection (the run server) and from the handler (the app), never from a frame. The run
+    must be running and inside its deadline when the upload finishes.
+  - The only kind is `image`, capped at the same 10 MiB the HTTP route enforces. It is checked on every side: the reporter refuses a
+    larger image before sending a byte, the run server cuts off an upload whose pieces add up to more, and the app checks each frame's
+    encoded length before decoding it. A frame is capped at 512 KiB of base64, an upload at 512 frames, and a run at two uploads in
+    flight; the run server answers the rest at once instead of relaying them.
+  - An upload that does not finish within two minutes is dropped and its slot freed. If the app's connection changes or drops, or the
+    agent connection closes, whatever is in flight is failed (the agent gets a 502) or aborted (the app discards its buffer), so nothing
+    waits forever. An answer's body is capped at 16 KiB on its way back to the agent.
+  - An unexpected failure is answered with a generic 500, never the internal message.
 - **What is not included:** wiring. Nothing starts the run server inside a sandbox image, and no turn entry script uses the socket reporter
   yet, so a provider still has to supply a `runChannel()` handle and run the server itself. With the flag on and a provider whose handle
   has no `runChannel()`, the flag has no effect. Callback environment and URLs given to the sandbox are unchanged.

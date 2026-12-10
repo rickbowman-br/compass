@@ -8,11 +8,14 @@
 //   makes any redelivery harmless.
 // - The run server sends `{"op":"cancel"}` on the same socket when the app wants the run stopped; that sets
 //   `canceledStatus`, which an entry script treats as "stop now".
+// - `upload()` is the one request/response this socket carries: the app stores something for the agent (show_image's screenshot) and
+//   answers. Which run it is for is the one this connection said `begin` for; nothing in the request can name another.
 // - There is no heartbeat here: the run server sends its own, which also covers an agent process that has hung.
 
 import net from "node:net"
 
 export type SocketRunEventType = "status" | "agent" | "result" | "error" | "heartbeat"
+export type UploadResult = { status: number; body: Record<string, unknown> }
 
 /** One event larger than this is replaced by a marker rather than blowing the batch (same cap as run-reporter.ts). */
 const MAX_EVENT_BYTES = 64 * 1024
@@ -23,6 +26,15 @@ const MAX_UNCONFIRMED_EVENTS = 5_000
 const MAX_UNCONFIRMED_BYTES = 16 * 1024 * 1024
 /** The reconnect loop retries every RECONNECT_MS; its failures are logged at most this often. */
 const NOTE_INTERVAL_MS = 30_000
+/** The most one image may be: the limit the app enforces (AGENT_IMAGE_MAX_BYTES in lib/agent-image-callback.ts; a test keeps the two equal). Larger is refused here, before any byte is sent. */
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+/** Raw bytes per `mupbody` frame (about 128 KB of base64): far under the app's 512 KB per-frame cap. */
+const UPLOAD_PIECE_BYTES = 96 * 1024
+/** The app has to store the object before it answers; an object store can be slow, but not this slow. */
+const UPLOAD_WAIT_MS = 90_000
+/** How long an upload waits for the run socket when the agent process has only just started. */
+const UPLOAD_CONNECT_WAIT_MS = 5_000
+const UPLOAD_KINDS = ["image"]
 
 export class SocketRunReporter {
   /** Set when the app asked for the run to stop. */
@@ -44,6 +56,9 @@ export class SocketRunReporter {
   private lastNoteAt = 0
   private suppressedNotes = 0
   private reconnect: NodeJS.Timeout | undefined
+  /** Uploads waiting for the app's answer, by id. Every entry is resolved exactly once: by the answer, the timeout, or the connection going away. */
+  private readonly uploadWaiters = new Map<string, (result: UploadResult) => void>()
+  private nextUpload = 1
 
   // Fields are declared and assigned explicitly: parameter properties are codegen syntax and abort the process at load.
   constructor(runId: string, socketPath: string, note: (message: string) => void) {
@@ -85,6 +100,66 @@ export class SocketRunReporter {
     this.enqueue(type, payload)
     await this.flush()
     this.close()
+  }
+
+  /**
+   * Asks the app to store `bytes` (kind `image`) and resolves with its answer. Never rejects: a failure is a status the caller can show.
+   * The app decides whether the run may do this and what the bytes are; this only carries them, and refuses what the app would refuse
+   * anyway (an unknown kind, more than MAX_UPLOAD_BYTES) without sending a byte.
+   */
+  async upload(kind: string, name: string, bytes: Uint8Array): Promise<UploadResult> {
+    if (!UPLOAD_KINDS.includes(kind)) return { status: 400, body: { error: "Unsupported upload", code: "UNSUPPORTED_UPLOAD" } }
+    if (bytes.byteLength > MAX_UPLOAD_BYTES) return { status: 413, body: { error: "Image is too large", code: "IMAGE_TOO_LARGE" } }
+    const connectDeadline = Date.now() + UPLOAD_CONNECT_WAIT_MS
+    while (!this.connected && !this.stopped && Date.now() < connectDeadline) await new Promise((resolve) => setTimeout(resolve, 25))
+    const socket = this.socket
+    if (!this.connected || !socket) return { status: 503, body: { error: "The run channel is not connected" } }
+    const id = `u${this.nextUpload++}-${Date.now().toString(36)}`
+    const answer = new Promise<UploadResult>((resolve) => {
+      const timer = setTimeout(() => {
+        if (!this.uploadWaiters.delete(id)) return
+        void this.writeUpload(socket, { t: "mupabort", id })
+        resolve({ status: 504, body: { error: "Timed out waiting for the app" } })
+      }, UPLOAD_WAIT_MS)
+      timer.unref?.()
+      this.uploadWaiters.set(id, (result) => {
+        clearTimeout(timer)
+        resolve(result)
+      })
+    })
+    const failed = (result: UploadResult) => {
+      const waiter = this.uploadWaiters.get(id)
+      this.uploadWaiters.delete(id)
+      waiter?.(result)
+    }
+    if (!(await this.writeUpload(socket, { t: "mupreq", id, kind, name }))) {
+      failed({ status: 503, body: { error: "The run channel dropped the upload" } })
+      return answer
+    }
+    let offset = 0
+    do {
+      const piece = bytes.subarray(offset, offset + UPLOAD_PIECE_BYTES)
+      offset += piece.length
+      const end = offset >= bytes.length
+      // A response before the last piece (the app refused) ends the upload; the rest would be ignored anyway.
+      if (!this.uploadWaiters.has(id)) break
+      if (!(await this.writeUpload(socket, { t: "mupbody", id, data: Buffer.from(piece).toString("base64"), end }))) {
+        failed({ status: 503, body: { error: "The run channel dropped the upload" } })
+        break
+      }
+      if (end) break
+    } while (offset < bytes.length)
+    return answer
+  }
+
+  private writeUpload(socket: net.Socket, frame: Record<string, unknown>): Promise<boolean> {
+    return new Promise((resolve) => {
+      try {
+        socket.write(JSON.stringify({ op: "up", ...frame }) + "\n", (error) => resolve(!error))
+      } catch {
+        resolve(false)
+      }
+    })
   }
 
   /** Drops the oldest events that are not terminal once the backlog is too big. The run server accepts a seq gap. */
@@ -151,7 +226,13 @@ export class SocketRunReporter {
         buffer = buffer.slice(newline + 1)
         newline = buffer.indexOf("\n")
         try {
-          const message = JSON.parse(line) as { op?: string; reason?: string }
+          const message = JSON.parse(line) as { op?: string; reason?: string; id?: unknown; status?: unknown; body?: unknown }
+          if (message.op === "res" && typeof message.id === "string") {
+            const waiter = this.uploadWaiters.get(message.id)
+            this.uploadWaiters.delete(message.id)
+            const status = Number(message.status)
+            waiter?.({ status: Number.isInteger(status) ? status : 502, body: message.body && typeof message.body === "object" ? (message.body as Record<string, unknown>) : {} })
+          }
           if (message.op === "cancel" && !this.canceledStatus) {
             this.canceledStatus = message.reason ? `CANCELED (${message.reason})` : "CANCELED"
             try {
@@ -167,6 +248,11 @@ export class SocketRunReporter {
     })
     const lost = () => {
       this.connected = false
+      // The run server forgets an upload when its connection closes, so no answer is coming for these.
+      for (const [id, waiter] of [...this.uploadWaiters]) {
+        this.uploadWaiters.delete(id)
+        waiter({ status: 503, body: { error: "The run channel dropped the upload" } })
+      }
       if (this.stopped) return
       clearTimeout(this.reconnect)
       this.reconnect = setTimeout(() => this.connect(), RECONNECT_MS)

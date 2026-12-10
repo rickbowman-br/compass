@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto"
 import getPrisma from "@/lib/db"
 import { RunChannelManager } from "@/lib/agent-run-channel"
 import { createPrismaRunChannelStore } from "@/lib/agent-run-channel-store"
+import { createRunUploadHandler } from "@/lib/agent-run-upload-channel"
 import { getSandboxProvider } from "@/lib/sandbox-provider-select"
 import type { SandboxHandle } from "@/lib/sandbox-provider"
 
@@ -37,6 +38,8 @@ export function getRunChannelManager(): RunChannelManager {
     holder.manager = new RunChannelManager({
       store: createPrismaRunChannelStore(prisma),
       ownerId,
+      // show_image: the sandbox hands over a screenshot and gets back the markdown that displays it, stored by the same code as the HTTP route.
+      uploadGateway: (runId) => createRunUploadHandler({ runId, prisma, log: (event, fields) => console.log("[run-upload]", JSON.stringify({ event, runId, ...fields })) }),
       endpointFor: async (runId) => {
         const run = await prisma.agentRun.findUnique({ where: { id: runId }, select: { sandboxName: true } })
         if (!run?.sandboxName) throw new Error("run has no sandbox")

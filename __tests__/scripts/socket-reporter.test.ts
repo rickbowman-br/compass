@@ -9,7 +9,8 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import WebSocket from "ws"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { SocketRunReporter } from "../../scripts/agent/socket-reporter"
+import { AGENT_IMAGE_MAX_BYTES } from "@/lib/agent-image-callback"
+import { MAX_UPLOAD_BYTES, SocketRunReporter } from "../../scripts/agent/socket-reporter"
 import { createRunServer } from "../../scripts/sandbox/run-server.mjs"
 
 const SECRET = "s".repeat(40)
@@ -168,4 +169,56 @@ describe("SocketRunReporter", () => {
     expect(own.filter((m) => m.startsWith("run socket:"))).toHaveLength(1)
   })
 
+
+  it("upload(): resolves with the app's answer, and a dropped connection resolves it as a 503 instead of leaving the caller waiting", async () => {
+    const r = reporter()
+    r.start()
+    const { ws, frames } = app()
+    await until(() => frames.some((f) => f.t === "hello"))
+    const answered = r.upload("image", "a.png", Buffer.from("abc"))
+    await until(() => frames.some((f) => f.t === "mupbody" && f.end === true))
+    ws.send(JSON.stringify({ t: "mupres", id: frames.find((f) => f.t === "mupreq")!.id, status: 200, body: { markdown: "![a](/x)" } }))
+    expect(await answered).toEqual({ status: 200, body: { markdown: "![a](/x)" } })
+
+    const dropped = r.upload("image", "b.png", Buffer.from("abc"))
+    dropped.catch(() => {})
+    await until(() => frames.filter((f) => f.t === "mupreq").length === 2)
+    for (const p of server.runs.get(RUN)!.publishers) p.destroy()
+    expect(await dropped).toMatchObject({ status: 503 })
+    await r.finish("result", { text: "ok" })
+  })
+
+  it("upload(): sends the pieces in order under one id, an empty file as a single ended piece", async () => {
+    const r = reporter()
+    r.start()
+    const { frames } = app()
+    await until(() => frames.some((f) => f.t === "hello"))
+    void r.upload("image", "big.png", Buffer.alloc(250 * 1024, 1)).catch(() => {})
+    await until(() => frames.some((f) => f.t === "mupbody" && f.end === true))
+    const bodies = frames.filter((f) => f.t === "mupbody")
+    expect(bodies).toHaveLength(3)
+    expect(bodies.map((f) => f.end)).toEqual([false, false, true])
+    expect(new Set(frames.filter((f) => String(f.t).startsWith("mup")).map((f) => f.id)).size).toBe(1)
+    expect(Buffer.concat(bodies.map((f) => Buffer.from(f.data as string, "base64"))).length).toBe(250 * 1024)
+    void r.upload("image", "empty.png", Buffer.alloc(0)).catch(() => {})
+    await until(() => frames.filter((f) => f.t === "mupbody").length === 4)
+    expect(frames.filter((f) => f.t === "mupbody")[3]).toMatchObject({ data: "", end: true })
+    await r.finish("result", { text: "ok" })
+  })
+
+  it("upload(): refuses an unknown kind and an image over the app's limit without sending a byte", async () => {
+    const r = reporter()
+    r.start()
+    const { frames } = app()
+    await until(() => frames.some((f) => f.t === "hello"))
+    expect(await r.upload("session", "x", Buffer.from("x"))).toMatchObject({ status: 400, body: { code: "UNSUPPORTED_UPLOAD" } })
+    expect(await r.upload("image", "huge.png", { byteLength: MAX_UPLOAD_BYTES + 1 } as Uint8Array)).toMatchObject({ status: 413, body: { code: "IMAGE_TOO_LARGE" } })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(frames.filter((f) => String(f.t).startsWith("mup"))).toHaveLength(0)
+    await r.finish("result", { text: "ok" })
+  })
+
+  it("upload(): its size cap is the one the app enforces", () => {
+    expect(MAX_UPLOAD_BYTES).toBe(AGENT_IMAGE_MAX_BYTES)
+  })
 })

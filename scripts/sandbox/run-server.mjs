@@ -12,6 +12,9 @@
 //   it stored and the server replays everything after it.
 // - Ownership is fenced by an integer `epoch`: the highest epoch seen for a run wins. A lower epoch is closed with 4001,
 //   a higher epoch closes the current connection with 4000.
+// - Upload requests (show_image): the agent process sends `{"op":"up"}` lines on the same socket (an upload id, then the bytes in
+//   pieces); they are forwarded to the app as `mupreq/mupbody/mupabort` frames and the app's `mupres` comes back as `{"op":"res"}`
+//   to that connection only. The run is the one the connection said `begin` for, never a field of a frame.
 // - The agent process publishes over a unix socket that only the sandbox user (and root) can open, so an untrusted shell
 //   sharing the sandbox's network namespace cannot forge events.
 //
@@ -32,6 +35,17 @@ export const CLOSE = Object.freeze({ SUPERSEDED: 4000, STALE_EPOCH: 4001, BAD_AU
 const TERMINAL_TYPES = new Set(["result", "error"])
 const EVENT_TYPES = new Set(["status", "agent", "result", "error", "heartbeat"])
 const RUN_ID = /^[A-Za-z0-9-]{8,64}$/
+/** Upload requests: the agent process asks the app to store something and waits for the answer. See relayUpload. */
+const UPLOAD_ID = /^[A-Za-z0-9._-]{1,64}$/
+const UPLOAD_FRAMES = new Set(["mupreq", "mupbody", "mupabort"])
+/** The app caps a frame's data at 512 KiB of base64; refuse the same here rather than carry it. */
+const MAX_UPLOAD_DATA_CHARS = 512 * 1024
+/** One upload may carry at most this much base64 in total (the app's 10 MiB image limit, plus encoding overhead), so a stream of small frames is cut off too. */
+const MAX_UPLOAD_TOTAL_CHARS = Math.ceil((10 * 1024 * 1024 * 4) / 3) + 4096
+/** The app allows two uploads in flight per run; refuse the rest here instead of relaying a request that is sure to be refused. */
+const MAX_UPLOADS_PER_RUN = 2
+/** An answer's body may be at most this many bytes when it is handed back to the agent process. */
+const MAX_UPLOAD_ANSWER_BYTES = 16 * 1024
 
 /** process.umask(mask) throws inside a worker thread; there the socket is only as private as protectSocket makes it. Returns the old mask, or null. */
 const setUmask = (mask) => {
@@ -81,6 +95,9 @@ export function createRunServer(opts) {
   /** @typedef {{ runId: string, events: {seq:number, line:string}[], firstSeq: number, lastSeq: number, bytes: number, acked: number, finished: boolean, epoch: number, cancelRequested: string|null, needsNewline: boolean, conn: import("ws").WebSocket|null, publishers: Set<net.Socket>, fd: number|null }} Run */
   /** @type {Map<string, Run>} */
   const runs = new Map()
+
+  /** runId -> (upload id -> { conn: the publisher connection that asked, chars: base64 forwarded so far }). The answer goes back to that connection only. */
+  const uploads = new Map()
 
   fs.mkdirSync(logDir, { recursive: true })
 
@@ -159,9 +176,88 @@ export function createRunServer(opts) {
     fs.renameSync(tmp, epochPath(run.runId))
   }
 
+  function sendToApp(runId, frameObject) {
+    const run = runs.get(runId)
+    if (!run?.conn || run.conn.readyState !== 1) return false
+    run.conn.send(JSON.stringify({ v: PROTOCOL_VERSION, ...frameObject }))
+    return true
+  }
+
+  function answerUpload(conn, id, status, body) {
+    try {
+      conn.write(JSON.stringify({ op: "res", id, status, body }) + "\n")
+    } catch {
+      /* the requester went away */
+    }
+  }
+
+  /** Every upload this run has in flight fails now: the app that would have answered is not there (or is a different connection). */
+  function failUploads(runId, message) {
+    const pending = uploads.get(runId)
+    if (!pending) return
+    uploads.delete(runId)
+    for (const [id, upload] of pending) answerUpload(upload.conn, id, 502, { error: message, code: "UPLOAD_CHANNEL_LOST" })
+  }
+
+  /**
+   * One upload frame from the agent process, forwarded to the app on the run's socket. The run is the one this connection said
+   * `begin` for, never a field of the frame, so it cannot address another run; the answer (`mupres`) is routed back to the
+   * connection that asked, by the same pair. Only the fields below cross.
+   */
+  function relayUpload(run, conn, msg) {
+    const runId = run.runId
+    if (!UPLOAD_FRAMES.has(msg.t) || typeof msg.id !== "string" || !UPLOAD_ID.test(msg.id)) return
+    let pending = uploads.get(runId)
+    let out
+    if (msg.t === "mupreq") {
+      if (pending?.has(msg.id)) return
+      if (run.finished) return answerUpload(conn, msg.id, 409, { error: "This run has ended", code: "RUN_FINISHED" })
+      if ((pending?.size ?? 0) >= MAX_UPLOADS_PER_RUN) return answerUpload(conn, msg.id, 429, { error: "Too many uploads in flight", code: "TOO_MANY_UPLOADS" })
+      if (!pending) uploads.set(runId, (pending = new Map()))
+      pending.set(msg.id, { conn, chars: 0 })
+      out = { t: "mupreq", id: msg.id, kind: String(msg.kind ?? "").slice(0, 16), name: typeof msg.name === "string" ? msg.name.slice(0, 400) : null }
+    } else {
+      // Only the connection that opened an upload may continue or cancel it.
+      const upload = pending?.get(msg.id)
+      if (!upload || upload.conn !== conn) return
+      if (msg.t === "mupabort") {
+        pending.delete(msg.id)
+        out = { t: "mupabort", id: msg.id }
+      } else {
+        const data = typeof msg.data === "string" ? msg.data : ""
+        upload.chars += data.length
+        if (data.length > MAX_UPLOAD_DATA_CHARS || upload.chars > MAX_UPLOAD_TOTAL_CHARS) {
+          pending.delete(msg.id)
+          sendToApp(runId, { t: "mupabort", id: msg.id })
+          if (pending.size === 0) uploads.delete(runId)
+          return answerUpload(conn, msg.id, 413, { error: "Image is too large", code: "IMAGE_TOO_LARGE" })
+        }
+        out = { t: "mupbody", id: msg.id, data, end: msg.end === true }
+      }
+    }
+    if (!sendToApp(runId, out) && msg.t !== "mupabort") {
+      pending.delete(msg.id)
+      answerUpload(conn, msg.id, 503, { error: "The app is not connected; try again", code: "UPLOAD_CHANNEL_DOWN" })
+    }
+    if (pending.size === 0) uploads.delete(runId)
+  }
+
+  /** The app's answer to an upload, forwarded to the connection that asked. An id this run has no upload for is ignored. */
+  function deliverUploadResult(runId, msg) {
+    const pending = uploads.get(runId)
+    const upload = typeof msg.id === "string" ? pending?.get(msg.id) : undefined
+    if (!pending || !upload) return
+    pending.delete(msg.id)
+    if (pending.size === 0) uploads.delete(runId)
+    const status = Number(msg.status)
+    const body = msg.body && typeof msg.body === "object" && Buffer.byteLength(JSON.stringify(msg.body), "utf8") <= MAX_UPLOAD_ANSWER_BYTES ? msg.body : {}
+    answerUpload(upload.conn, msg.id, Number.isInteger(status) && status >= 100 && status <= 599 ? status : 502, body)
+  }
+
   /** A disk failure poisons the run: drop its connections with an error rather than crash or pretend the event was stored. */
   function failRun(run, error) {
     log("run storage failed", run.runId, error instanceof Error ? error.message : error)
+    failUploads(run.runId, "the run server could not store the run")
     const conn = run.conn
     run.conn = null
     if (conn && (conn.readyState === 0 || conn.readyState === 1)) conn.close(CLOSE.INTERNAL, "storage error")
@@ -240,6 +336,8 @@ export function createRunServer(opts) {
     const run = getRun(runId)
     if (epoch < run.epoch) return ws.close(CLOSE.STALE_EPOCH, "stale epoch")
     if (run.conn && run.conn.readyState === 1) run.conn.close(CLOSE.SUPERSEDED, "superseded")
+    // The new app connection knows nothing of uploads begun on the old one, so they cannot be answered.
+    failUploads(runId, "the connection to the app changed; try again")
     if (epoch > run.epoch) {
       try {
         persistEpoch(run, epoch)
@@ -263,7 +361,10 @@ export function createRunServer(opts) {
     }, heartbeatMs)
     ws.on("close", () => {
       clearInterval(hb)
-      if (run.conn === ws) run.conn = null
+      if (run.conn === ws) {
+        run.conn = null
+        failUploads(runId, "the connection to the app dropped; try again")
+      }
     })
     ws.on("error", () => {})
     ws.on("message", (data, isBinary) => {
@@ -278,6 +379,8 @@ export function createRunServer(opts) {
         run.acked = Math.max(run.acked, msg.seq)
         trimMemory(run)
         if (run.finished && run.acked >= run.lastSeq) ws.close(CLOSE.FINISHED, "finished")
+      } else if (msg.t === "mupres") {
+        deliverUploadResult(runId, msg)
       } else if (msg.t === "cancel") {
         // Remembered on the run, so a publisher that is not connected right now (or connects later) still gets it on `begin`.
         run.cancelRequested = String(msg.reason ?? "").slice(0, 200)
@@ -313,10 +416,23 @@ export function createRunServer(opts) {
           if (attached.cancelRequested !== null) conn.write(cancelLine(attached))
         } else if (msg.op === "event" && typeof msg.runId === "string") {
           publish(msg.runId, msg.seq, msg.type, msg.payload)
+        } else if (msg.op === "up" && attached) {
+          relayUpload(attached, conn, msg)
         }
       }
     })
-    conn.on("close", () => attached?.publishers.delete(conn))
+    conn.on("close", () => {
+      if (!attached) return
+      attached.publishers.delete(conn)
+      // Nobody is left to read the answers this connection was waiting for; tell the app to drop what it has buffered.
+      const pending = uploads.get(attached.runId)
+      for (const [id, upload] of pending ?? []) {
+        if (upload.conn !== conn) continue
+        pending.delete(id)
+        sendToApp(attached.runId, { t: "mupabort", id })
+      }
+      if (pending?.size === 0) uploads.delete(attached.runId)
+    })
     conn.on("error", () => {})
   })
 

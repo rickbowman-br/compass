@@ -29,6 +29,7 @@
 import WebSocket from "ws"
 import type { RunChannelEndpoint } from "@/lib/sandbox-provider"
 import { agentRunOutcomeFromTerminalEvent } from "@/lib/agent-run-callback"
+import type { createRunUploadHandler } from "@/lib/agent-run-upload-channel"
 import { AGENT_RUN_EVENT_TYPES, MAX_AGENT_RUN_CALLBACK_BYTES, MAX_AGENT_RUN_CALLBACK_EVENTS, isTerminalAgentRunStatus, type AgentRunEventType } from "@/lib/agent-runs"
 
 /** Close codes. 1006 is what the client sees when the socket just goes away. */
@@ -71,6 +72,8 @@ export type TailerOptions = {
   getEndpoint: () => Promise<RunChannelEndpoint>
   openSocket?: OpenChannelSocket
   log?: RunChannelLog
+  /** Answers the sandbox's upload requests (frames starting with "mup", e.g. show_image) on this run's socket. Absent = such frames are ignored. */
+  uploadGateway?: ReturnType<typeof createRunUploadHandler>
   leaseMs?: number
   renewMs?: number
   flushMs?: number
@@ -83,6 +86,7 @@ export type TailerOptions = {
 
 const DEFAULT_BACKOFF = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000] as const
 const EVENT_TYPES = new Set<string>(AGENT_RUN_EVENT_TYPES)
+const UPLOAD_FRAME = /^mup(?:req|body|abort)$/
 
 type SessionEnd = { kind: "closed"; code: number; reason: string } | { kind: "finished" } | { kind: "canceled" } | { kind: "lost_ownership" } | { kind: "stopped" }
 
@@ -94,7 +98,7 @@ function definedOnly<T extends object>(value: T): Partial<T> {
 const messageOf = (error: unknown) => (error instanceof Error ? error.message.slice(0, 160) : String(error))
 
 export class RunChannelTailer {
-  private readonly o: Required<Omit<TailerOptions, "openSocket" | "log" | "sleep">> & { openSocket: OpenChannelSocket; log: RunChannelLog; sleep: (ms: number) => Promise<void> }
+  private readonly o: Required<Omit<TailerOptions, "openSocket" | "log" | "sleep" | "uploadGateway">> & { uploadGateway?: TailerOptions["uploadGateway"]; openSocket: OpenChannelSocket; log: RunChannelLog; sleep: (ms: number) => Promise<void> }
   private stopRequested = false
   private current: WebSocket | null = null
   private epoch = 0
@@ -218,6 +222,8 @@ export class RunChannelTailer {
         clearTimeout(flushTimer)
         for (const t of timers) clearInterval(t)
         this.current = null
+        // Nobody is waiting for upload answers on a connection that is gone.
+        this.o.uploadGateway?.abortAll()
         try {
           ws.removeAllListeners()
           ws.on("error", () => {})
@@ -303,13 +309,19 @@ export class RunChannelTailer {
       ws.on("message", (data, isBinary) => {
         lastFrameAt = Date.now()
         if (isBinary) return
-        let frame: { t?: string; seq?: number; type?: string; payload?: unknown; firstSeq?: number }
+        let frame: { t?: string; seq?: number; type?: string; payload?: unknown; firstSeq?: number; [key: string]: unknown }
         try {
           frame = JSON.parse(data.toString())
         } catch {
           return
         }
-        if (frame.t === "hello") {
+        if (typeof frame.t === "string" && UPLOAD_FRAME.test(frame.t)) {
+          this.o.uploadGateway?.onFrame(frame, (out) => {
+            if (ws.readyState !== WebSocket.OPEN) return false
+            ws.send(JSON.stringify({ v: 1, ...out }))
+            return true
+          })
+        } else if (frame.t === "hello") {
           this.connectedOnce = true
           this.lastHelloFirstSeq = typeof frame.firstSeq === "number" ? frame.firstSeq : 1
         } else if (frame.t === "ev" && typeof frame.seq === "number" && typeof frame.type === "string" && EVENT_TYPES.has(frame.type)) {
@@ -381,6 +393,8 @@ export type ChannelManagerOptions = {
   endpointFor: (runId: string) => Promise<RunChannelEndpoint>
   log?: RunChannelLog
   openSocket?: OpenChannelSocket
+  /** A fresh upload handler (show_image) for each tracked run; it is built for ONE run and never reads the run from a frame. Absent = uploads are not carried over the channel. */
+  uploadGateway?: (runId: string) => ReturnType<typeof createRunUploadHandler>
   tailer?: Partial<Pick<TailerOptions, "leaseMs" | "renewMs" | "flushMs" | "cancelPollMs" | "silenceMs" | "backoffMs" | "sleep">>
   adoptEveryMs?: number
 }
@@ -406,6 +420,7 @@ export class RunChannelManager {
       getEndpoint: () => this.o.endpointFor(runId),
       openSocket: this.o.openSocket,
       log: this.o.log,
+      uploadGateway: this.o.uploadGateway?.(runId),
       ...this.o.tailer,
     })
     this.tailers.set(runId, tailer)

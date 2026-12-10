@@ -69,6 +69,57 @@ function cleanFilename(raw: string | null): string {
   return cleaned || "screenshot"
 }
 
+/** The most an agent may show in one image. The HTTP route and the run channel (lib/agent-run-upload-channel.ts) share it. */
+export const AGENT_IMAGE_MAX_BYTES = DOC_IMAGE_MAX_BYTES
+
+export type AgentImageResult = { status: number; body: Record<string, unknown> }
+
+/**
+ * The refusals that depend only on who the run is, not on the bytes: it must be a chat run, and a named agent needs WRITE access
+ * because the image lands in the workspace's doc-image store (MCP `prepare_doc_image_upload` is WRITE-gated for the same reason).
+ * Null when the run may add an image. A lookup error propagates (fail closed). The HTTP route calls this before it reads the body,
+ * so a refused run costs no buffering; `storeAgentRunImage` calls it again, so no caller can skip it.
+ */
+export async function refuseRunImage(prisma: AppPrismaClient, run: { id: string; kind: string; workspaceId: string }): Promise<AgentImageResult | null> {
+  if (run.kind !== "CHAT") return { status: 409, body: { error: "This run does not show images", code: "IMAGES_NOT_SUPPORTED" } }
+  if (!(await runAgentMayWrite(prisma, run))) {
+    return { status: 403, body: { error: "This agent only has read access to the workspace, so it cannot add images", code: "AGENT_READ_ONLY" } }
+  }
+  return null
+}
+
+/**
+ * Everything that happens to image bytes once the caller is known to be this run's worker: the refusals above, the size limit,
+ * the type decided by magic bytes, and the object landing in the run's OWN workspace (from the run row, never from the caller).
+ * Shared by the HTTP route below and the run channel, so the two cannot drift apart.
+ */
+export async function storeAgentRunImage(
+  run: { id: string; kind: string; workspaceId: string },
+  bytes: Uint8Array,
+  rawFilename: string | null,
+  storage?: () => Pick<ArtifactStorage, "put">,
+  prisma: AppPrismaClient = getPrisma(),
+): Promise<AgentImageResult> {
+  const refused = await refuseRunImage(prisma, run)
+  if (refused) return refused
+  if (bytes.byteLength > AGENT_IMAGE_MAX_BYTES) return { status: 413, body: { error: "Image is too large", code: "IMAGE_TOO_LARGE" } }
+  const fileType = sniffImageType(bytes)
+  if (!fileType) return { status: 415, body: { error: "Only PNG, JPEG, GIF and WebP images are supported", code: "UNSUPPORTED_IMAGE" } }
+
+  const filename = cleanFilename(rawFilename)
+  const image = await createDocImage({ workspaceId: run.workspaceId, filename, fileType, bytes }, (storage ?? getArtifactStorage)())
+  return {
+    status: 200,
+    body: {
+      url: image.url,
+      imageName: image.imageName,
+      markdown: `![${filename}](${image.url})`,
+      fileType: image.fileType,
+      fileSize: image.fileSize,
+    },
+  }
+}
+
 export async function handleAgentImageUpload(
   request: Request,
   runId: string,
@@ -82,29 +133,14 @@ export async function handleAgentImageUpload(
     const prisma = database ?? getPrisma()
 
     const run = await authorizeAgentRunWorker({ prisma, runId, rawToken: bearer[1] })
-    if (run.kind !== "CHAT") return respond({ error: "This run does not show images", code: "IMAGES_NOT_SUPPORTED" }, 409)
-    // The image lands in the workspace's doc-image store, which is a write: a named agent with only READ access must not
-    // reach it through this callback. A lookup error propagates to the 500 handler (fail closed).
-    if (!(await runAgentMayWrite(prisma, run))) {
-      return respond({ error: "This agent only has read access to the workspace, so it cannot add images", code: "AGENT_READ_ONLY" }, 403)
-    }
+    // Refused before the body is read, so a run that may not add images costs no buffering. A lookup error propagates to the 500
+    // handler (fail closed).
+    const refused = await refuseRunImage(prisma, run)
+    if (refused) return respond(refused.body, refused.status)
 
     const bytes = await readImageBody(request)
-    const fileType = sniffImageType(bytes)
-    if (!fileType) return respond({ error: "Only PNG, JPEG, GIF and WebP images are supported", code: "UNSUPPORTED_IMAGE" }, 415)
-
-    const filename = cleanFilename(request.headers.get("x-agent-image-name"))
-    const image = await createDocImage(
-      { workspaceId: run.workspaceId, filename, fileType, bytes },
-      (storage ?? getArtifactStorage)(),
-    )
-    return respond({
-      url: image.url,
-      imageName: image.imageName,
-      markdown: `![${filename}](${image.url})`,
-      fileType: image.fileType,
-      fileSize: image.fileSize,
-    })
+    const result = await storeAgentRunImage(run, bytes, request.headers.get("x-agent-image-name"), storage, prisma)
+    return respond(result.body, result.status)
   } catch (error) {
     if (error instanceof AgentRunError) return respond({ error: error.message, code: error.code }, error.status)
     console.error("Agent image upload failed", { runId })
